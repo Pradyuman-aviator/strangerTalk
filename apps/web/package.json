@@ -1,0 +1,24 @@
+{
+  "name": "@strangertalk/web",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    "./client": "./src/client.ts",
+    "./guard": "./src/guard.ts"
+  },
+  "scripts": {
+    "build": "node scripts/build.ts",
+    "dev": "node scripts/build.ts --watch",
+    "test": "node --test test/*.test.ts",
+    "typecheck": "tsc"
+  },
+  "dependencies": {
+    "@strangertalk/e2ee": "*",
+    "@strangertalk/protocol": "*",
+    "@strangertalk/safety": "*"
+  },
+  "devDependencies": {
+    "@strangertalk/tsconfig": "*"
+  }
+}
