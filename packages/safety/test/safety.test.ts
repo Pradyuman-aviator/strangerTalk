@@ -129,6 +129,14 @@ test('links are spotted, sentences and library names are not', () => {
   each(['node.js is fine', 'socket.io', 'asp.net', 'yes.in my opinion', 'ok...', 'e.g. this'], (s) => assert.ok(!hasLink(s), s))
 })
 
+test('everyday Hindi that looks like a bad word is left alone, and the bad one is not', () => {
+  each(
+    ['log site chhod dete hain', 'chhod na yaar', 'chod do yaar', 'gym chod diya', 'college chhodne wala hu', 'train chhut gayi', 'bus choot gayi', 'chut gaya yaar', '50% chhoot', 'meri chutti hai', 'garmi ki chuttiyan', 'chuttiyo mein ghar', "who're you", 'छोड़ दो', 'गांधी'],
+    (s) => assert.deepEqual(censor(s), { text: s, count: 0 }, s),
+  )
+  each(['bhen chod', 'madar chod', 'bhenchod', 'behanchod', 'bhenchhod', 'madarchhod', 'chutiya', 'chhutiya', 'chuttiya', 'chut', 'choot', 'chodu', 'teri maa chod', 'चोद'], (s) => assert.equal(censor(s).count, 1, s))
+})
+
 test('asl openers are spotted, real sentences are not', () => {
   each(['asl', 'ASL?', 'a/s/l', 'hi asl pls', 'M', 'are you a girl?', 'ladki ho?', 'girl?'], (s) => assert.ok(isAsl(s), s))
   each(['i like asl, sign language', 'my mom', 'the girl in the movie', 'hi', 'lol', 'boy that was hard', 'm or f', 'm/f?', 'm or f lol'], (s) => assert.ok(!isAsl(s), s))

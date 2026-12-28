@@ -3,7 +3,7 @@
 // Text is folded to plain letters (FUCK, fück, f4ck, fuuuck), then read once by
 // an Aho-Corasick automaton, so the cost depends on the message length and not
 // on how many words are on the list.
-import { anywhere, whole } from './words.ts'
+import { anywhere, beforeChod, harmless, whole } from './words.ts'
 
 type Word = { letters: string; runs: number[]; whole: boolean }
 type Node = { next: Map<string, Node>; fail: Node; ends: Word[] }
@@ -26,14 +26,22 @@ const root = build()
 
 export function censor(text: string): { text: string; count: number } {
   const words = split(text)
-  const found: [number, number][] = []
+  let found: [number, number][] = []
   for (const w of words) scan(w, found)
+  // "bhen chod", in two words.
+  for (let i = 1; i < words.length; i++) {
+    if (/^ch+o+d/.test(plain(words[i]!)) && beforeChod.includes(plain(words[i - 1]!))) found.push([words[i - 1]![0]!.from, words[i]!.at(-1)!.to])
+  }
   // "f u c k": single letters in a row are read as one word.
   for (let i = 0; i < words.length; i++) {
     let end = i
     while (words[end]?.length === 1) end++
     if (end - i >= 3) scan(words.slice(i, end).flat(), found)
     i = Math.max(i, end - 1)
+  }
+  if (found.length) {
+    const fine = [...text.matchAll(harmless)].map((m) => [m.index, m.index + m[0].length] as const)
+    found = found.filter(([from, to]) => !fine.some(([a, b]) => a <= from && to <= b))
   }
   if (!found.length) return { text, count: 0 }
 
@@ -49,6 +57,8 @@ export function censor(text: string): { text: string; count: number } {
   }
   return { text: out + text.slice(at), count }
 }
+
+const plain = (word: Raw[]) => word.map((r) => r.c).join('')
 
 function split(text: string): Raw[][] {
   const words: Raw[][] = []
