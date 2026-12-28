@@ -1,0 +1,9 @@
+node_modules/
+.turbo/
+apps/web/dist/
+apps/server/internal/site/dist/*
+!apps/server/internal/site/dist/.gitkeep
+apps/server/bin/
+data/
+.env
+*.exe
