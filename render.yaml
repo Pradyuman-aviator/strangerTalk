@@ -1,7 +1,7 @@
 # Render reads this when the repo is added as a Blueprint.
 services:
   - type: web
-    name: strangertalk
+    name: doodlestranger
     runtime: docker
     plan: free
     region: singapore

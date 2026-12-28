@@ -1,4 +1,4 @@
-// One person's side of strangerTalk, with no screen attached.
+// One person's side of Doodle Stranger, with no screen attached.
 //
 // The promise it keeps: every message arrives once, in order, or the chat ends.
 // Messages are numbered; anything the server has not acknowledged is sent again

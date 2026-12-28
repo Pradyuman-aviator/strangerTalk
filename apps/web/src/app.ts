@@ -53,7 +53,7 @@ const client = new Client(`${location.protocol === 'https:' ? 'wss' : 'ws'}://${
       setTyping(false)
       // What is theirs to them is not ours to us, so the side is turned round.
       thread.message(seen.text, false, n, p.re && thread.find(p.re.n, !p.re.mine))
-      if (document.hidden) document.title = 'New message | strangerTalk'
+      if (document.hidden) document.title = 'New message | Doodle Stranger'
     } else if ('react' in p) {
       const line = thread.find(p.to.n, !p.to.mine)
       if (line) thread.react(line, 'yours', p.react)
@@ -223,7 +223,7 @@ function startChat(m: Match) {
     save('tips', true)
     tell(matchMedia('(pointer: coarse)').matches ? 'Swipe a message to the right to reply. Tap it to react.' : 'Point at a message to react or reply.')
   }
-  if (document.hidden) document.title = 'Someone is here | strangerTalk'
+  if (document.hidden) document.title = 'Someone is here | Doodle Stranger'
   if (matchMedia('(pointer: fine)').matches) text.focus()
 }
 
@@ -376,7 +376,7 @@ function endChat(why: EndReason, until?: number) {
   cut ??= draw($<HTMLCanvasElement>('snapped'), snapped())
   thread.end()
   $('again').focus()
-  if (document.hidden) document.title = 'Chat ended | strangerTalk'
+  if (document.hidden) document.title = 'Chat ended | Doodle Stranger'
 }
 
 // ---- chill mode ----
@@ -491,7 +491,7 @@ function block(why: 'age' | 'cuss' | 'reports', until: number) {
   save('blocked', { why, until })
   show('blocked')
   clearInterval(countdown)
-  $('blocked-title').textContent = why === 'age' ? 'strangerTalk is for 18 and over' : why === 'cuss' ? 'Take a short break' : 'You are paused for now'
+  $('blocked-title').textContent = why === 'age' ? 'Doodle Stranger is for 18 and over' : why === 'cuss' ? 'Take a short break' : 'You are paused for now'
   const day = new Date(until).toLocaleDateString(undefined, { day: 'numeric', month: 'long', year: 'numeric' })
   const tick = () => {
     const left = until - Date.now()
@@ -512,7 +512,7 @@ function block(why: 'age' | 'cuss' | 'reports', until: number) {
 
 function tooYoung() {
   show('blocked')
-  $('blocked-title').textContent = 'strangerTalk is for 18 and over'
+  $('blocked-title').textContent = 'Doodle Stranger is for 18 and over'
   $('blocked-text').textContent = 'Come back after your 18th birthday.'
   $('blocked-back').hidden = true
 }

@@ -1,4 +1,4 @@
-// strangerTalk: text a stranger, end-to-end encrypted, no signup.
+// Doodle Stranger: text a stranger, end-to-end encrypted, no signup.
 package main
 
 import (
@@ -65,7 +65,7 @@ func main() {
 		srv.Shutdown(ctx)
 	}()
 
-	log.Printf("strangerTalk is on http://%s (dev=%v)", *addr, *dev)
+	log.Printf("Doodle Stranger is on http://%s (dev=%v)", *addr, *dev)
 	if err := srv.ListenAndServe(); !errors.Is(err, http.ErrServerClosed) {
 		log.Fatal(err)
 	}

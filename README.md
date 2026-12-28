@@ -1,4 +1,4 @@
-# strangerTalk
+# Doodle Stranger
 
 Random text chat with strangers. Pick a topic, get matched, talk. No signup, no photos, and messages are end-to-end encrypted, so the server passes them on without being able to read them.
 
