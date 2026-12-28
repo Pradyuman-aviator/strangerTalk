@@ -1,6 +1,6 @@
 // Decides what happens to a message before it is encrypted. The server cannot
 // read messages, so these checks can only happen here.
-import { asksAge, censor, checkAge, findPersonal, hasLink, isAsl, type Personal } from '@strangertalk/safety'
+import { ASK_AT, asksAge, censor, checkAge, findPersonal, hasLink, isAsl, youngHints, type Personal } from '@strangertalk/safety'
 
 export const MAX_LENGTH = 1000
 const BAD_WORDS = 5 // the fifth one ends the chat
@@ -19,6 +19,7 @@ export class Guard {
   #theyAskedAge = false
   #iAskedAge = false
   #birthConfirmed = false
+  #hints = new Map<string, number>() // each kind counts once in a chat, and none leave this page
 
   outgoing(raw: string, opts: { personalOk?: boolean } = {}): Decision {
     const text = raw.replace(/[\u0000-\u0009\u000b-\u001f\u007f\u202a-\u202e\u2066-\u2069]/g, '').trim().slice(0, MAX_LENGTH)
@@ -26,7 +27,9 @@ export class Guard {
 
     const age = checkAge(text, { asked: this.#theyAskedAge })
     if (age === 'under') return { do: 'end', kind: 'minor' }
-    if (age === 'unsure' && !this.#birthConfirmed) return { do: 'ask-birth' }
+    for (const [name, points] of youngHints(text)) this.#hints.set(name, points)
+    const score = [...this.#hints.values()].reduce((a, b) => a + b, 0)
+    if ((age === 'unsure' || score >= ASK_AT) && !this.#birthConfirmed) return { do: 'ask-birth' }
     if (hasLink(text)) return { do: 'refuse', why: 'link' }
     if (this.#sent < OPENERS && isAsl(text)) return { do: 'refuse', why: 'asl' }
     const what = findPersonal(text)
@@ -41,7 +44,7 @@ export class Guard {
     return count ? { do: 'send', text: clean, warnWords: BAD_WORDS - this.#badWords } : { do: 'send', text: clean }
   }
 
-  /** They entered the same adult birth date again, so "class 12" stops being a question. */
+  /** They entered the same adult birth date again, so "class 12" and school talk stop being a question. */
   confirmBirth(): void {
     this.#birthConfirmed = true
   }

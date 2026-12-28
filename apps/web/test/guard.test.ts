@@ -32,6 +32,21 @@ test('an unclear age asks once, then trusts the answer', () => {
   assert.equal(g.outgoing('class 12 me hu').do, 'send')
 })
 
+test('school talk asks for the birth date again, and never ends the chat itself', () => {
+  const g = new Guard()
+  assert.equal(g.outgoing('i have homework').do, 'send')
+  assert.equal(g.outgoing("my mom won't let me use insta").do, 'ask-birth')
+  g.confirmBirth()
+  assert.equal(g.outgoing('kal school hai').do, 'send')
+
+  const adult = new Guard()
+  for (const s of ['my college is far', 'have homework', 'my dad took my laptop']) assert.equal(adult.outgoing(s).do, 'send', s)
+
+  const other = new Guard() // what the stranger says is not held against me
+  for (const s of ['kal school hai', 'mummy ne phone le liya']) assert.equal(other.incoming(s).minor, false, s)
+  assert.equal(other.outgoing('same').do, 'send')
+})
+
 test('openers, links and personal details', () => {
   const g = new Guard()
   assert.deepEqual(g.outgoing('asl?'), { do: 'refuse', why: 'asl' })
