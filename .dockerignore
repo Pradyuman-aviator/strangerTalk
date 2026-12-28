@@ -1,0 +1,9 @@
+.git
+.turbo
+**/node_modules
+**/.turbo
+**/dist
+!apps/server/internal/site/dist/.gitkeep
+**/bin
+**/data
+.env

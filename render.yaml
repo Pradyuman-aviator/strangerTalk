@@ -1,0 +1,9 @@
+# Render reads this when the repo is added as a Blueprint.
+services:
+  - type: web
+    name: strangertalk
+    runtime: docker
+    plan: free
+    region: singapore
+    healthCheckPath: /healthz
+    autoDeployTrigger: "off"
