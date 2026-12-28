@@ -1,11 +1,15 @@
 // The screens. Everything about the connection is in client.ts and everything
 // about what may be sent is in guard.ts; this file only shows and asks.
-import { away, draw, phone, plane, snapped, type Doodle } from '@strangertalk/doodles'
+import { away, draw, face, phone, plane, snapped, writing, type Doodle } from '@strangertalk/doodles'
 import { langs, reasons, topics, type EndReason } from '@strangertalk/protocol'
 import { Client, type Match } from './client.ts'
+import { emojiPanel } from './emoji.ts'
 import { Guard, isAdult } from './guard.ts'
+import { icon, isIcon, loop, svg } from './icons.ts'
+import { someone, type Someone } from './names.ts'
 import { questionFor } from './questions.ts'
 import { deviceId, load, save } from './store.ts'
+import { Thread, type Line } from './thread.ts'
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T
 const TOPIC: Record<string, string> = { cp: 'CP and DSA', opensource: 'Open source', music: 'Music', movies: 'Movies and shows', gaming: 'Gaming', college: 'College', life: 'Life', anything: 'Anything' }
@@ -19,12 +23,17 @@ const pictures = { home: ['phone', phone], waiting: ['plane', plane], blocked: [
 let screen: (typeof screens)[number] | '' = ''
 let doodle: Doodle | null = null
 let cut: Doodle | null = null
+let faces: Doodle[] = [] // the drawings inside the chat; the first is the one at the top
 
 let guard = new Guard()
 let match: Match | null = null
 let live = false
 let choice = { topic: 'anything', lang: 'en' }
 const unsent = new Map<number, HTMLElement>()
+const thread = new Thread($('log'), $<HTMLButtonElement>('jump'), {
+  reply: (line) => replyTo(line),
+  react: (line, pick) => void client.say({ react: pick, to: { n: line.n, mine: line.mine } }).catch(() => {}),
+})
 
 const client = new Client(`${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/ws`, deviceId(), {
   online(count) {
@@ -36,13 +45,17 @@ const client = new Client(`${location.protocol === 'https:' ? 'wss' : 'ws'}://${
     match = m
     startChat(m)
   },
-  payload(p) {
+  payload(p, n) {
     if ('text' in p) {
       const seen = guard.incoming(p.text)
       if (seen.minor) return client.flag('peer-minor')
       setTyping(false)
-      addMessage(seen.text, 'yours')
+      // What is theirs to them is not ours to us, so the side is turned round.
+      thread.message(seen.text, false, n, p.re && thread.find(p.re.n, !p.re.mine))
       if (document.hidden) document.title = 'New message | strangerTalk'
+    } else if ('react' in p) {
+      const line = thread.find(p.to.n, !p.to.mine)
+      if (line) thread.react(line, 'yours', p.react)
     } else if ('pick' in p) question?.theirs(p.round, p.pick)
     else if (p.swap > (question?.round ?? 0)) ask(p.swap)
   },
@@ -80,6 +93,8 @@ function show(next: (typeof screens)[number]) {
   doodle = null
   cut?.stop()
   cut = null
+  faces.forEach((f) => f.stop())
+  faces = []
   if (next !== 'chat') {
     const [id, scene] = pictures[next]
     doodle = draw($<HTMLCanvasElement>(id), scene())
@@ -109,7 +124,9 @@ function chips(into: string, name: 'topic' | 'lang', values: readonly string[], 
       save(name, v)
     }
     const label = document.createElement('label')
-    label.append(input, Object.assign(document.createElement('span'), { textContent: labels[v] ?? v }))
+    const words = Object.assign(document.createElement('span'), { textContent: labels[v] ?? v })
+    if (name === 'topic' && isIcon(v)) words.prepend(icon(v))
+    label.append(input, words)
     $(into).append(label)
   }
 }
@@ -150,6 +167,9 @@ let peerAway = false
 let lineUp = true
 let typing = false
 let typingOff: ReturnType<typeof setTimeout> | undefined
+let them: Someone = { name: 'Stranger', animal: 'cat' }
+let replying: Line | null = null
+let began = 0
 
 function startChat(m: Match) {
   clearTimeout(widen)
@@ -160,7 +180,13 @@ function startChat(m: Match) {
   peerAway = false
   lineUp = true
   typing = false
-  $('log').replaceChildren()
+  began = Date.now()
+  const me = someone(m.code, m.side)
+  them = someone(m.code, m.side ? 0 : 1)
+  thread.start(them.name)
+  replyTo(null)
+  showPanel(false)
+  $('name').textContent = them.name
   $('composer').hidden = false
   $('over').hidden = true
   $('block').hidden = false
@@ -168,8 +194,16 @@ function startChat(m: Match) {
   hint('')
   const text = $<HTMLTextAreaElement>('text')
   text.value = ''
+  sized()
   show('chat')
+  faces.forEach((f) => f.stop()) // the chat screen may already have been open
+  faces = [draw($<HTMLCanvasElement>('face'), face(them.animal))]
   showStatus()
+
+  const met = document.createElement('div')
+  met.className = 'met'
+  met.append(portrait(me, 'You are'), svg(['M2 13C22 26 34 1 58 12 78 21 92 6 118 13'], '0 0 120 26'), portrait(them, 'They are'))
+  $('log').append(met)
 
   const safe = document.createElement('details')
   safe.className = 'told'
@@ -181,54 +215,89 @@ function startChat(m: Match) {
   safe.append(title, 'Their screen shows these same four pictures. If it ever shows different ones, someone is in the middle.', code)
   $('log').append(safe)
   ask(0)
+  if (!load('tips')) {
+    save('tips', true)
+    tell(matchMedia('(pointer: coarse)').matches ? 'Swipe a message to the right to reply. Tap it to react.' : 'Point at a message to react or reply.')
+  }
   if (document.hidden) document.title = 'Someone is here | strangerTalk'
   if (matchMedia('(pointer: fine)').matches) text.focus()
 }
 
-function showStatus() {
-  $('status').textContent = !live ? '' : !lineUp ? 'You are offline, reconnecting' : peerAway ? 'lost connection, waiting for them' : typing ? 'typing' : ''
+/** A face with its name for this chat. */
+function portrait(who: Someone, says: string): HTMLElement {
+  const el = document.createElement('figure')
+  const canvas = Object.assign(document.createElement('canvas'), { className: 'doodle face' })
+  canvas.setAttribute('aria-hidden', 'true')
+  el.append(canvas, Object.assign(document.createElement('figcaption'), { textContent: says }), Object.assign(document.createElement('strong'), { textContent: who.name }))
+  faces.push(draw(canvas, face(who.animal)))
+  return el
 }
+
+function showStatus() {
+  const away = !lineUp || peerAway
+  $('status').textContent = !live ? 'gone' : !lineUp ? 'You are offline, reconnecting' : peerAway ? 'lost connection, waiting for them' : typing ? 'writing' : 'here now'
+  $('status').dataset.is = !live || away ? 'away' : 'here'
+  $('chat').classList.toggle('gone', !live)
+}
+
+let scribble: { el: HTMLElement; pen: Doodle } | null = null
 
 function setTyping(on: boolean) {
   clearTimeout(typingOff)
   typing = on
   if (on) typingOff = setTimeout(() => setTyping(false), 4000)
   showStatus()
-}
-
-/** Adds to the log and keeps the newest line in view, unless they scrolled up to read. */
-function add(el: HTMLElement) {
-  const log = $('log')
-  const atEnd = log.scrollHeight - log.scrollTop - log.clientHeight < 120
-  log.append(el)
-  if (atEnd || el.classList.contains('mine')) log.scrollTop = log.scrollHeight
-}
-
-function addMessage(text: string, whose: 'mine' | 'yours'): HTMLElement {
+  faces[0]?.tighten(on)
+  if (on === !!scribble) return
+  scribble?.pen.stop()
+  scribble?.el.remove()
+  scribble = null
+  if (!on) return
   const el = document.createElement('div')
-  el.className = `msg ${whose}`
-  el.textContent = text // never as HTML: a stranger wrote it
-  add(el)
-  return el
+  el.className = 'writing'
+  el.setAttribute('aria-hidden', 'true') // the status line says it
+  const canvas = Object.assign(document.createElement('canvas'), { className: 'doodle' })
+  el.append(canvas)
+  thread.add(el)
+  scribble = { el, pen: draw(canvas, writing()) }
 }
 
 function tell(text: string) {
-  add(Object.assign(document.createElement('p'), { className: 'told', textContent: text }))
+  thread.add(Object.assign(document.createElement('p'), { className: 'told', textContent: text }))
 }
 
 function hint(text: string) {
-  const log = $('log')
-  const atEnd = log.scrollHeight - log.scrollTop - log.clientHeight < 120
   $('hint').textContent = text
   $('hint').hidden = !text
-  if (atEnd) log.scrollTop = log.scrollHeight // the hint takes a line from the log
+}
+
+function replyTo(line: Line | null) {
+  replying = line
+  $('replying').hidden = !line
+  if (!line) return
+  $('reply-name').textContent = line.mine ? 'Your message' : them.name
+  $('reply-text').textContent = line.text.slice(0, 160)
+  $('text').focus()
+}
+
+/** The send button slides in once there is something to send, and the box grows with the words. */
+function sized() {
+  $('composer').classList.toggle('ready', !!box.value.trim())
+  if (GROWS) return
+  box.style.height = 'auto'
+  box.style.height = `${box.scrollHeight}px`
 }
 
 function deliver(text: string) {
-  const el = addMessage(text, 'mine')
-  el.classList.add('unsent')
-  client.say({ text }).then(
-    (n) => unsent.set(n, el),
+  const re = replying?.n ? replying : undefined
+  const line = thread.message(text, true, 0, re)
+  line.el.classList.add('unsent')
+  replyTo(null)
+  client.say({ text, ...(re && { re: { n: re.n, mine: re.mine } }) }).then(
+    (n) => {
+      line.n = n
+      unsent.set(n, line.el)
+    },
     () => {},
   )
 }
@@ -236,13 +305,14 @@ function deliver(text: string) {
 let lastTyping = 0
 
 async function submit(personalOk = false) {
-  const box = $<HTMLTextAreaElement>('text')
   if (!live) return
   const d = guard.outgoing(box.value, { personalOk })
   hint('')
   switch (d.do) {
     case 'send':
       box.value = ''
+      sized()
+      $('send').classList.add('flown')
       lastTyping = 0
       deliver(d.text)
       if (d.warnWords !== undefined) hint(d.warnWords === 1 ? 'One more bad word ends this chat.' : `Bad words turn into stars. ${d.warnWords} more and the chat ends.`)
@@ -286,14 +356,19 @@ function endChat(why: EndReason, until?: number) {
   live = false
   setTyping(false)
   hint('')
+  thread.stop()
+  replyTo(null)
+  showPanel(false)
   $('composer').hidden = true
   $('block').hidden = true
   $('next').hidden = true
   document.querySelectorAll('.ask .foot button').forEach((b) => b.remove())
   $('over-why').textContent = { you: 'You ended the chat.', left: 'They left.', dropped: 'The line was down too long.', safety: 'This chat was stopped by a safety check.' }[why]
+  const minutes = Math.round((Date.now() - began) / 60_000)
+  $('over-sum').textContent = `${them.name} and you: ${thread.count} ${thread.count === 1 ? 'message' : 'messages'} in ${minutes < 1 ? 'under a minute' : minutes === 1 ? 'a minute' : `${minutes} minutes`}.`
   $('over').hidden = false
   cut ??= draw($<HTMLCanvasElement>('snapped'), snapped())
-  $('log').scrollTop = $('log').scrollHeight
+  thread.end()
   $('again').focus()
   if (document.hidden) document.title = 'Chat ended | strangerTalk'
 }
@@ -333,6 +408,7 @@ function ask(round: number) {
       b.disabled = mine >= 0
       b.dataset.by = by.join(' ')
       b.querySelector('small')?.remove()
+      if (by.length && !b.querySelector('.loop')) b.append(loop())
       if (by.length) b.append(Object.assign(document.createElement('small'), { textContent: by.length === 2 ? 'both of you' : by[0]! }))
     })
     note.textContent = both ? (mine === yours ? 'Same answer. Ask them why.' : 'You disagree. Good, start there.') : mine >= 0 ? 'Waiting for their pick.' : yours >= 0 ? 'They have picked. Your turn.' : note.textContent
@@ -350,7 +426,7 @@ function ask(round: number) {
   const old = $('log').querySelector<HTMLElement>('.ask:last-of-type:not([data-done])')
   $('log').querySelectorAll('.ask .foot button').forEach((b) => b.remove())
   if (old && !old.querySelector('[data-by~=them]')) old.remove()
-  add(card)
+  thread.add(card)
   question = {
     round,
     theirs(r, pick) {
@@ -428,6 +504,7 @@ for (const [i, r] of reasons.entries()) {
   label.append(Object.assign(document.createElement('input'), { type: 'radio', name: 'reason', value: r, required: true, checked: i === reasons.length - 1 }), REASON[r] ?? r)
   $('reasons').append(label)
 }
+document.querySelectorAll<HTMLElement>('[data-icon]').forEach((b) => isIcon(b.dataset.icon!) && b.prepend(icon(b.dataset.icon)))
 document.querySelectorAll<HTMLElement>('[data-close]').forEach((b) => (b.onclick = () => b.closest('dialog')!.close()))
 
 $('find').onsubmit = (e) => {
@@ -451,7 +528,7 @@ $('blocked-back').onclick = home
 // theme.ts has already applied the saved choice; this only changes it.
 function paintTheme() {
   const light = document.documentElement.dataset.theme === 'light'
-  $('theme').textContent = light ? 'Dark mode' : 'Light mode'
+  $('theme').replaceChildren(icon(light ? 'moon' : 'sun'), Object.assign(document.createElement('span'), { textContent: light ? 'Dark' : 'Light' }))
   document.querySelector<HTMLMetaElement>('[name=theme-color]')!.content = light ? '#f7f9fd' : '#131a2e'
   doodle?.recolour()
 }
@@ -466,19 +543,20 @@ paintTheme()
 // Next and Block cannot be undone, so each needs a second tap.
 function twice(id: string, run: () => void) {
   const b = $(id)
-  const label = b.textContent
+  const words = b.querySelector('span')!
+  const label = words.textContent
   let armed: ReturnType<typeof setTimeout> | undefined
   const reset = () => {
     clearTimeout(armed)
     armed = undefined
-    b.textContent = label
+    words.textContent = label
   }
   b.onclick = () => {
     if (armed) {
       reset()
       return run()
     }
-    b.textContent = 'Sure?'
+    words.textContent = 'Sure?'
     armed = setTimeout(reset, 3000)
   }
 }
@@ -496,13 +574,45 @@ $('composer').onsubmit = (e) => {
   void submit()
 }
 const box = $<HTMLTextAreaElement>('text')
+const GROWS = CSS.supports('field-sizing', 'content')
+const panel = emojiPanel($('panel'), (emoji) => {
+  if (box.value.length + emoji.length > box.maxLength) return
+  box.setRangeText(emoji, box.selectionStart, box.selectionEnd, 'end')
+  typed()
+})
+
+function showPanel(on: boolean) {
+  if (on) panel.open()
+  else panel.close()
+  $('emoji').setAttribute('aria-expanded', String(on))
+}
+$('emoji').onclick = (e) => {
+  const on = !!$('panel').hidden
+  showPanel(on)
+  if (on && e.detail === 0) panel.focus() // opened from the keyboard
+  if (on && matchMedia('(pointer: coarse)').matches) box.blur() // the panel takes the keyboard's place
+}
+// Tapping these must not take the focus from the box, or a phone would fold its keyboard after every message.
+for (const id of ['send', 'reply-off']) $(id).onmousedown = (e) => e.preventDefault()
+$('send').onanimationend = () => $('send').classList.remove('flown')
+$('reply-off').onclick = () => replyTo(null)
+$('composer').onkeydown = (e) => {
+  if (e.key !== 'Escape') return
+  if (!$('panel').hidden) {
+    showPanel(false)
+    box.focus()
+  } else replyTo(null)
+}
+box.onfocus = () => matchMedia('(pointer: coarse)').matches && showPanel(false)
 box.onkeydown = (e) => {
   // isComposing: Enter also confirms a word in Hindi and other keyboards.
   if (e.key !== 'Enter' || e.shiftKey || e.isComposing) return
   e.preventDefault()
   void submit()
 }
-box.oninput = () => {
+box.oninput = typed
+function typed() {
+  sized()
   if (!box.value.trim() || Date.now() - lastTyping < 2500) return
   lastTyping = Date.now()
   client.typing()
