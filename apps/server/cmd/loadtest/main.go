@@ -43,6 +43,7 @@ func main() {
 	people := flag.Int("people", 500, "how many fake people")
 	length := flag.Duration("for", 10*time.Second, "how long they chat")
 	every := flag.Duration("every", time.Second, "how often each person sends")
+	target := flag.String("url", "", "test this running site, such as wss://example.com/ws, instead of a server in this process")
 	flag.Parse()
 	*people -= *people % 2
 
@@ -59,6 +60,9 @@ func main() {
 	srv := httptest.NewServer(http.HandlerFunc(hub.Serve("")))
 	defer srv.Close()
 	url := "ws" + strings.TrimPrefix(srv.URL, "http")
+	if *target != "" {
+		url = *target
+	}
 
 	results := make([]result, *people)
 	doors := make(chan struct{}, 50) // so many may be connecting at once
@@ -118,7 +122,7 @@ func live(url string, i int, doors chan struct{}, matched *sync.WaitGroup, begin
 	}
 	defer ws.Close()
 	asked := time.Now()
-	ws.WriteJSON(chat.In{Type: "hello", Device: fmt.Sprintf("load-test-person-%08d", i)})
+	ws.WriteJSON(chat.In{Type: "hello", Device: fmt.Sprintf("load-test-%d-%08d", start.UnixNano(), i)})
 	ws.WriteJSON(chat.In{Type: "find", Topic: topics[i/2%len(topics)], Lang: "en", Pub: strings.Repeat("A", 87)})
 	for {
 		var o chat.Out
