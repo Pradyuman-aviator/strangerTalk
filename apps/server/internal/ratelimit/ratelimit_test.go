@@ -20,3 +20,30 @@ func TestBurstIsFreeThenItSlowsDown(t *testing.T) {
 		t.Fatalf("still waiting %v after a quiet spell", w)
 	}
 }
+
+func TestBookKeepsPeopleApart(t *testing.T) {
+	now := time.Now()
+	b := NewBook(3, 1)
+	for range 3 {
+		if !b.Allow("a", 1, now) {
+			t.Fatal("refused inside the burst")
+		}
+	}
+	if b.Allow("a", 1, now) || !b.Allow("b", 1, now) {
+		t.Fatal("a should be refused, b should not")
+	}
+	b.Spend("a", 1000, now) // a huge debt is forgiven
+	if !b.Allow("a", 1, now.Add(time.Second)) {
+		t.Fatal("still refused after a pause")
+	}
+	b.Sweep(now.Add(time.Minute))
+	if len(b.buckets) != 0 {
+		t.Fatalf("%d names are still remembered", len(b.buckets))
+	}
+	for i := range maxNames + 100 {
+		b.Allow(string(rune(i+1)), 1, now)
+	}
+	if len(b.buckets) > maxNames {
+		t.Fatalf("%d names are remembered", len(b.buckets))
+	}
+}

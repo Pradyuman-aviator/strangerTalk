@@ -11,6 +11,8 @@ import (
 	"time"
 
 	"github.com/gorilla/websocket"
+
+	"github.com/Pradyuman-aviator/strangerTalk/apps/server/internal/ratelimit"
 )
 
 // These tests are about people, phones and networks behaving badly.
@@ -104,14 +106,14 @@ func (s *server) empty() {
 		for c := range s.hub.conns {
 			c.ws.Close()
 		}
-		left := fmt.Sprint(len(s.hub.conns), len(s.hub.perIP), len(s.hub.rooms), s.hub.queued.Load())
+		left := fmt.Sprint(len(s.hub.conns), len(s.hub.perNet), len(s.hub.rooms), s.hub.queued.Load())
 		s.hub.mu.Unlock()
 		if left == "0 0 0 0" {
 			return
 		}
 		time.Sleep(50 * time.Millisecond)
 	}
-	s.t.Fatalf("left behind: %d people, %d addresses, %d rooms, %d bytes", len(s.hub.conns), len(s.hub.perIP), len(s.hub.rooms), s.hub.queued.Load())
+	s.t.Fatalf("left behind: %d people, %d networks, %d rooms, %d bytes", len(s.hub.conns), len(s.hub.perNet), len(s.hub.rooms), s.hub.queued.Load())
 }
 
 func TestFullBooksStayFull(t *testing.T) {
@@ -143,6 +145,8 @@ func TestLimitForEveryone(t *testing.T) {
 // Afterwards the server must still work and hold nothing for them.
 func TestChaos(t *testing.T) {
 	s := start(t, 50*time.Millisecond)
+	s.hub.joins = ratelimit.NewBook(1e6, 1e6) // everyone here shares one address
+	s.hub.finds = ratelimit.NewBook(1e6, 1e6)
 	stop := time.Now().Add(3 * time.Second)
 	var wg sync.WaitGroup
 	for i := range 80 {

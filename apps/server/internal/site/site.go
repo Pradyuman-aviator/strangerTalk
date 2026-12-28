@@ -13,11 +13,14 @@ import (
 	"os"
 	"path"
 	"strings"
+
+	"github.com/Pradyuman-aviator/strangerTalk/apps/server/internal/door"
 )
 
 // site serves the page from memory: files are read, compressed and hashed once
 // at startup, so a request is one map lookup. A folder is reread every time.
 type site struct {
+	door  *door.Door
 	files fs.FS
 	dev   bool
 	ready map[string]*asset
@@ -28,22 +31,24 @@ type asset struct {
 	kind, etag   string
 }
 
+const headerSize = 1 << 10 // roughly what an answer weighs besides its body
+
 // The build copies apps/web/dist here before compiling.
 //
 //go:embed all:dist
 var built embed.FS
 
 // New serves the files built into the program, or a folder when one is given.
-func New(folder string) (http.Handler, error) {
+func New(folder string, d *door.Door) (http.Handler, error) {
 	if folder != "" {
-		return &site{files: os.DirFS(folder), dev: true}, nil
+		return &site{door: d, files: os.DirFS(folder), dev: true}, nil
 	}
 	files, err := fs.Sub(built, "dist")
 	if err != nil {
 		return nil, err
 	}
 	ready, err := load(files)
-	return &site{files: files, ready: ready}, err
+	return &site{door: d, files: files, ready: ready}, err
 }
 
 func load(files fs.FS) (map[string]*asset, error) {
@@ -105,24 +110,28 @@ func (s *site) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	h.Set("Content-Type", a.kind)
 	h.Set("ETag", a.etag)
 	h.Set("Vary", "Accept-Encoding")
-	h.Set("X-Content-Type-Options", "nosniff")
-	h.Set("Referrer-Policy", "no-referrer")
-	h.Set("Strict-Transport-Security", "max-age=31536000") // browsers ignore this on plain http
-	// Only our own files may run: injected script is the main way to break encryption in a browser.
-	h.Set("Content-Security-Policy", "default-src 'self'; img-src 'self' data:; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'")
-	if strings.HasSuffix(r.URL.Path, ".woff2") {
+	font := strings.HasSuffix(r.URL.Path, ".woff2")
+	if font {
 		h.Set("Cache-Control", "public, max-age=31536000, immutable")
 	} else {
 		h.Set("Cache-Control", "no-cache") // always ask, usually answered with a tiny 304
 	}
 	if r.Header.Get("If-None-Match") == a.etag {
-		w.WriteHeader(http.StatusNotModified)
+		w.WriteHeader(http.StatusNotModified) // costs next to nothing, so it is never refused
 		return
 	}
+	body := a.body
 	if a.zipped != nil && strings.Contains(r.Header.Get("Accept-Encoding"), "gzip") {
 		h.Set("Content-Encoding", "gzip")
-		w.Write(a.zipped)
+		body = a.zipped
+	}
+	if !s.door.MaySend(s.door.Network(r), len(body)+headerSize, font) {
+		h.Del("Content-Encoding")
+		h.Del("ETag")
+		h.Set("Cache-Control", "no-store")
+		h.Set("Retry-After", "600")
+		http.Error(w, "Too many downloads right now. Please try again in a few minutes.", http.StatusTooManyRequests)
 		return
 	}
-	w.Write(a.body)
+	w.Write(body)
 }

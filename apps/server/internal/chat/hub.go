@@ -4,6 +4,7 @@ import (
 	"crypto/rand"
 	"crypto/subtle"
 	"encoding/json"
+	"errors"
 	"log"
 	mathrand "math/rand/v2"
 	"slices"
@@ -11,8 +12,10 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/Pradyuman-aviator/strangerTalk/apps/server/internal/door"
 	"github.com/Pradyuman-aviator/strangerTalk/apps/server/internal/franking"
 	"github.com/Pradyuman-aviator/strangerTalk/apps/server/internal/match"
+	"github.com/Pradyuman-aviator/strangerTalk/apps/server/internal/ratelimit"
 	"github.com/Pradyuman-aviator/strangerTalk/apps/server/internal/report"
 )
 
@@ -28,18 +31,29 @@ type Hub struct {
 	rooms   map[string]*Room
 	recent  map[string]*Room // ended chats that can still be reported
 	conns   map[*Conn]struct{}
-	perIP   map[string]int
+	perNet  map[string]int // how many of them each network has
 	bans    map[string]ban
 	rude    map[string]time.Time            // device -> last time a chat ended over bad words
-	reports map[string]map[string]time.Time // reported device -> reporter -> when
+	reports map[string]map[string]complaint // reported device -> reporter -> complaint
 
 	stamper  *franking.Stamper
 	store    *report.Store
 	now      func() time.Time
 	grace    time.Duration
+	patience time.Duration // how long a line may be silent
 	maxPerIP int
 	maxConns int
 	queued   atomic.Int64 // bytes waiting in every send queue
+
+	door  *door.Door
+	joins *ratelimit.Book // new connections from each network
+	finds *ratelimit.Book // searches from each network
+	saves *ratelimit.Book // reports saved from each network
+}
+
+type complaint struct {
+	at  time.Time
+	net string
 }
 
 type ban struct {
@@ -75,6 +89,7 @@ type Options struct {
 	Now      func() time.Time
 	Grace    time.Duration
 	MaxPerIP int
+	Door     *door.Door
 }
 
 func NewHub(o Options) *Hub {
@@ -87,19 +102,29 @@ func NewHub(o Options) *Hub {
 	if o.MaxPerIP == 0 {
 		o.MaxPerIP = 400 // a whole college can share one address, so this stays high
 	}
+	if o.Door == nil {
+		o.Door = door.New("")
+	}
+	// Everyone on a network may arrive at once, as they do after a restart. A steady stream may not.
+	crowd := float64(o.MaxPerIP)
 	return &Hub{
+		door:     o.Door,
+		joins:    ratelimit.NewBook(crowd, 10),
+		finds:    ratelimit.NewBook(crowd, 10),
+		saves:    ratelimit.NewBook(60, 1.0/120),
 		match:    match.New[*Conn](Topics, o.Relaxed, o.Now),
 		rooms:    map[string]*Room{},
 		recent:   map[string]*Room{},
 		conns:    map[*Conn]struct{}{},
-		perIP:    map[string]int{},
+		perNet:   map[string]int{},
 		bans:     map[string]ban{},
 		rude:     map[string]time.Time{},
-		reports:  map[string]map[string]time.Time{},
+		reports:  map[string]map[string]complaint{},
 		stamper:  franking.New(),
 		store:    o.Store,
 		now:      o.Now,
 		grace:    o.Grace,
+		patience: pongWait,
 		maxPerIP: o.MaxPerIP,
 		maxConns: max(maxConns, o.MaxPerIP),
 	}
@@ -109,6 +134,11 @@ func NewHub(o Options) *Hub {
 func (h *Hub) Janitor() {
 	for range time.Tick(time.Minute) {
 		h.sweep()
+		now := time.Now()
+		for _, b := range []*ratelimit.Book{h.joins, h.finds, h.saves} {
+			b.Sweep(now)
+		}
+		h.door.Sweep()
 	}
 }
 
@@ -132,8 +162,8 @@ func (h *Hub) sweep() {
 		}
 	}
 	for d, by := range h.reports {
-		for who, at := range by {
-			if now.Sub(at) > 24*time.Hour {
+		for who, c := range by {
+			if now.Sub(c.at) > 24*time.Hour {
 				delete(by, who)
 			}
 		}
@@ -154,23 +184,55 @@ func (h *Hub) Online() int {
 func (h *Hub) add(c *Conn) bool {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	if h.perIP[c.ip] >= h.maxPerIP || len(h.conns) >= h.maxConns {
+	if h.perNet[c.net] >= h.maxPerIP || len(h.conns) >= h.maxConns && !h.makeRoom(c.net) {
 		return false
 	}
-	h.perIP[c.ip]++
+	h.perNet[c.net]++
 	h.conns[c] = struct{}{}
+	return true
+}
+
+// makeRoom is for a full server. It drops an idle line of the network that holds
+// the most, so that a few networks cannot keep everyone else out. People in a
+// chat are never dropped.
+func (h *Hub) makeRoom(newcomer string) bool {
+	greediest, most := "", h.perNet[newcomer]+1
+	for name, n := range h.perNet {
+		if n > most {
+			greediest, most = name, n
+		}
+	}
+	var idle *Conn
+	for c := range h.conns {
+		if c.net != greediest || c.room != nil {
+			continue
+		}
+		idle = c
+		if c.ticket == nil { // not even waiting for someone: the best one to drop
+			break
+		}
+	}
+	if greediest == "" || idle == nil {
+		return false
+	}
+	h.forget(idle)
+	idle.close()
 	return true
 }
 
 func (h *Hub) remove(c *Conn) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
+	h.forget(c)
+}
+
+func (h *Hub) forget(c *Conn) {
 	if _, ok := h.conns[c]; !ok {
 		return
 	}
 	delete(h.conns, c)
-	if h.perIP[c.ip]--; h.perIP[c.ip] <= 0 {
-		delete(h.perIP, c.ip)
+	if h.perNet[c.net]--; h.perNet[c.net] <= 0 {
+		delete(h.perNet, c.net)
 	}
 	h.stopWaiting(c)
 
@@ -474,10 +536,10 @@ func (h *Hub) report(c *Conn, m *In) {
 	r.sides[1-side].proven = len(proof)
 	if len(proof) > 0 {
 		if h.reports[accused] == nil {
-			put(h.reports, accused, map[string]time.Time{}, maxRemember)
+			put(h.reports, accused, map[string]complaint{}, maxRemember)
 		}
-		h.reports[accused][c.device] = h.now()
-		if len(h.reports[accused]) >= 3 { // three different people in a day
+		h.reports[accused][c.device] = complaint{h.now(), c.net}
+		if weigh(h.reports[accused]) >= 3 { // three different people in a day
 			put(h.bans, accused, ban{h.now().Add(24 * time.Hour), "reports"}, maxRemember)
 		}
 	}
@@ -486,7 +548,10 @@ func (h *Hub) report(c *Conn, m *In) {
 	h.mu.Unlock()
 
 	if h.store != nil {
-		err := h.store.Save(report.Report{At: h.now(), Reason: reason, Reporter: c.device, Accused: accused, Rejected: len(m.Items) - len(proof), Messages: proof})
+		err := errTooMany
+		if h.saves.Allow(c.net, 1, h.now()) {
+			err = h.store.Save(report.Report{At: h.now(), Reason: reason, Reporter: c.device, Accused: accused, Rejected: len(m.Items) - len(proof), Messages: proof})
+		}
 		if err != nil {
 			log.Printf("could not save a report: %v", err)
 			h.mu.Lock()
@@ -497,6 +562,20 @@ func (h *Hub) report(c *Conn, m *In) {
 		}
 	}
 	c.push(Out{Type: "reported", Count: len(proof)})
+}
+
+var errTooMany = errors.New("too many reports from one network")
+
+// weigh counts the people behind some complaints. Anyone can make up devices, but
+// not networks, so more devices on a network already seen count half each: one
+// angry person cannot get somebody banned alone, and five friends in one hostel
+// still can.
+func weigh(by map[string]complaint) float64 {
+	nets := map[string]bool{}
+	for _, c := range by {
+		nets[c.net] = true
+	}
+	return float64(len(nets)) + float64(len(by)-len(nets))/2
 }
 
 func randomID() string { return rand.Text() }

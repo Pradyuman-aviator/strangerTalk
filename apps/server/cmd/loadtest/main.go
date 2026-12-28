@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"log"
 	"math/rand/v2"
-	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
@@ -57,7 +56,7 @@ func main() {
 		log.Fatal(err)
 	}
 	hub := chat.NewHub(chat.Options{Store: store, MaxPerIP: *people})
-	srv := httptest.NewServer(http.HandlerFunc(hub.Serve("")))
+	srv := httptest.NewServer(hub)
 	defer srv.Close()
 	url := "ws" + strings.TrimPrefix(srv.URL, "http")
 	if *target != "" {

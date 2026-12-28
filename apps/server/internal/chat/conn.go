@@ -2,9 +2,9 @@ package chat
 
 import (
 	"encoding/json"
-	"net"
+	"errors"
+	"io"
 	"net/http"
-	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -20,6 +20,8 @@ const (
 	pongWait  = 25 * time.Second // a dead line is noticed within this
 	pingEvery = 10 * time.Second
 	sendQueue = 512
+	helloWait = 10 * time.Second // a line that says nothing in this time only takes up space
+	helloSize = 1 << 10
 )
 
 // Conn is one browser tab. Its reader and writer run in their own goroutines,
@@ -29,7 +31,7 @@ type Conn struct {
 	send chan []byte
 	done chan struct{}
 	once sync.Once
-	ip   string
+	net  string // the network it comes from
 
 	queued atomic.Int64  // bytes in send
 	total  *atomic.Int64 // bytes in every send queue
@@ -41,25 +43,28 @@ type Conn struct {
 	side   int
 }
 
-// Serve upgrades a request to a WebSocket and runs it until it closes. Behind a
-// proxy, ipHeader names the header that holds the visitor's address.
-func (h *Hub) Serve(ipHeader string) http.HandlerFunc {
-	// With CheckOrigin unset, gorilla refuses pages served from any other host.
-	up := websocket.Upgrader{ReadBufferSize: 1024, WriteBufferSize: 1024}
-	return func(w http.ResponseWriter, r *http.Request) {
-		ws, err := up.Upgrade(w, r, nil)
-		if err != nil {
-			return // Upgrade has already answered with the error
-		}
-		c := &Conn{ws: ws, send: make(chan []byte, sendQueue), done: make(chan struct{}), ip: clientIP(r, ipHeader), total: &h.queued}
-		if !h.add(c) {
-			ws.WriteControl(websocket.CloseMessage, websocket.FormatCloseMessage(websocket.CloseTryAgainLater, "busy"), time.Now().Add(writeWait))
-			ws.Close()
-			return
-		}
-		go c.write()
-		c.read(h)
+// With CheckOrigin unset, gorilla refuses pages served from any other host.
+var up = websocket.Upgrader{ReadBufferSize: 1024, WriteBufferSize: 1024}
+
+// ServeHTTP upgrades a request to a WebSocket and runs it until it closes.
+func (h *Hub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	network := h.door.Network(r)
+	if !h.joins.Allow(network, 1, time.Now()) {
+		http.Error(w, "too many connections, try again soon", http.StatusTooManyRequests)
+		return
 	}
+	ws, err := up.Upgrade(w, r, nil)
+	if err != nil {
+		return // Upgrade has already answered with the error
+	}
+	c := &Conn{ws: ws, send: make(chan []byte, sendQueue), done: make(chan struct{}), net: network, total: &h.queued}
+	if !h.add(c) {
+		ws.WriteControl(websocket.CloseMessage, websocket.FormatCloseMessage(websocket.CloseTryAgainLater, "busy"), time.Now().Add(writeWait))
+		ws.Close()
+		return
+	}
+	go c.write(h)
+	c.read(h)
 }
 
 func (c *Conn) read(h *Hub) {
@@ -68,36 +73,90 @@ func (c *Conn) read(h *Hub) {
 		c.close()
 		c.drain()
 	}()
-	c.ws.SetReadLimit(maxFrame)
-	c.ws.SetReadDeadline(time.Now().Add(pongWait))
-	c.ws.SetPongHandler(func(string) error { return c.ws.SetReadDeadline(time.Now().Add(pongWait)) })
-	limit := ratelimit.New(20, 6, time.Now())
+	c.ws.SetReadLimit(helloSize)
+	c.ws.SetReadDeadline(time.Now().Add(helloWait))
+	greeted, partway := false, false
+	// Pings and pongs never reach the loop below, so they are counted here.
+	control := ratelimit.New(20, 1, time.Now())
+	beat := func() error {
+		if control.Take(1, time.Now()) > 0 {
+			return errFlood
+		}
+		if greeted && !partway { // no keeping half a message open for ever
+			c.ws.SetReadDeadline(time.Now().Add(h.patience))
+		}
+		return nil
+	}
+	c.ws.SetPongHandler(func(string) error { return beat() })
+	c.ws.SetPingHandler(func(data string) error {
+		c.ws.WriteControl(websocket.PongMessage, []byte(data), time.Now().Add(time.Second))
+		return beat()
+	})
+
+	messages := ratelimit.New(20, 6, time.Now())
+	searches := ratelimit.New(15, 0.5, time.Now()) // real people do not skip faster than this for long
 	for {
-		_, data, err := c.ws.ReadMessage()
+		_, frame, err := c.ws.NextReader()
 		if err != nil {
 			return
 		}
+		partway = true
+		data, err := io.ReadAll(frame)
+		partway = false
 		var m In
-		if json.Unmarshal(data, &m) != nil {
+		if err != nil || json.Unmarshal(data, &m) != nil {
 			return // our own page never sends anything else
 		}
-		cost := 1.0
-		if m.Type == "find" || m.Type == "report" {
-			cost = 4
-		}
-		if wait := limit.Take(cost, time.Now()); wait > 0 {
-			select {
-			case <-time.After(wait):
-			case <-c.done:
+		if !greeted {
+			if m.Type != "hello" || !validID(m.Device) {
 				return
 			}
-			c.ws.SetReadDeadline(time.Now().Add(pongWait))
+			greeted = true
+			c.ws.SetReadLimit(maxFrame)
 		}
+
+		wait := messages.Take(costOf(&m, len(data)), time.Now())
+		if m.Type == "find" {
+			wait = max(wait, searches.Take(1, time.Now()))
+		}
+		if !c.pause(wait) {
+			return
+		}
+		for h.door.Slow(c.net) || m.Type == "find" && !h.finds.Allow(c.net, 1, time.Now()) {
+			if !c.pause(time.Second) {
+				return
+			}
+		}
+		c.ws.SetReadDeadline(time.Now().Add(h.patience))
 		h.handle(c, &m)
 	}
 }
 
-func (c *Conn) write() {
+var errFlood = errors.New("too many pings")
+
+// costOf makes big messages and heavy requests use up more of the limit.
+func costOf(m *In, size int) float64 {
+	cost := 1 + float64(size)/2048
+	if m.Type == "find" || m.Type == "report" || m.Type == "resume" {
+		cost += 3
+	}
+	return cost
+}
+
+// pause waits, and says whether the line is still up afterwards.
+func (c *Conn) pause(d time.Duration) bool {
+	if d <= 0 {
+		return true
+	}
+	select {
+	case <-time.After(d):
+		return true
+	case <-c.done:
+		return false
+	}
+}
+
+func (c *Conn) write(h *Hub) {
 	ping := time.NewTicker(pingEvery)
 	defer func() {
 		ping.Stop()
@@ -107,6 +166,7 @@ func (c *Conn) write() {
 		select {
 		case b := <-c.send:
 			c.count(-len(b))
+			h.door.Spend(c.net, len(b))
 			c.ws.SetWriteDeadline(time.Now().Add(writeWait))
 			if c.ws.WriteMessage(websocket.TextMessage, b) != nil {
 				return
@@ -162,20 +222,4 @@ func (c *Conn) close() {
 		close(c.done)
 		c.ws.Close()
 	})
-}
-
-func clientIP(r *http.Request, header string) string {
-	if header != "" {
-		// A proxy that adds to a list puts the address it saw at the end.
-		// Anything before that was sent by the visitor and can be faked.
-		parts := strings.Split(r.Header.Get(header), ",")
-		if ip := strings.TrimSpace(parts[len(parts)-1]); ip != "" {
-			return ip
-		}
-	}
-	host, _, err := net.SplitHostPort(r.RemoteAddr)
-	if err != nil {
-		return r.RemoteAddr
-	}
-	return host
 }

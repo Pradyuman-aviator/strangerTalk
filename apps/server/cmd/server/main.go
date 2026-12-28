@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/Pradyuman-aviator/strangerTalk/apps/server/internal/chat"
+	"github.com/Pradyuman-aviator/strangerTalk/apps/server/internal/door"
 	"github.com/Pradyuman-aviator/strangerTalk/apps/server/internal/report"
 	"github.com/Pradyuman-aviator/strangerTalk/apps/server/internal/site"
 )
@@ -35,7 +36,8 @@ func main() {
 	if err != nil {
 		log.Fatalf("reports: %v", err)
 	}
-	hub := chat.NewHub(chat.Options{Relaxed: *dev, Store: store})
+	entry := door.New(*ipHeader)
+	hub := chat.NewHub(chat.Options{Relaxed: *dev, Store: store, Door: entry})
 	go hub.Janitor()
 	go func() {
 		for now := range time.Tick(24 * time.Hour) {
@@ -45,17 +47,17 @@ func main() {
 		}
 	}()
 
-	pages, err := site.New(*from)
+	pages, err := site.New(*from, entry)
 	if err != nil {
 		log.Fatalf("site: %v", err)
 	}
 
 	mux := http.NewServeMux()
-	mux.HandleFunc("GET /ws", hub.Serve(*ipHeader))
+	mux.Handle("GET /ws", hub)
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) { w.Write([]byte("ok\n")) })
 	mux.Handle("GET /", pages)
 
-	srv := &http.Server{Addr: *addr, Handler: mux, ReadHeaderTimeout: 5 * time.Second, WriteTimeout: 30 * time.Second, IdleTimeout: time.Minute, MaxHeaderBytes: 32 << 10}
+	srv := &http.Server{Addr: *addr, Handler: door.Headers(mux), ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 10 * time.Second, WriteTimeout: 30 * time.Second, IdleTimeout: time.Minute, MaxHeaderBytes: 16 << 10}
 	stop, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer cancel()
 	go func() {
