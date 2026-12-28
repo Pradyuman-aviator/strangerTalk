@@ -10,6 +10,8 @@ export { away, phone, plane, snapped } from './scenes.ts'
 export type Doodle = {
   /** Pull the string tight, or let it go slack. */
   tighten(on: boolean): void
+  /** Draw again in the canvas's CSS colour, after a theme change. */
+  recolour(): void
   stop(): void
 }
 
@@ -104,8 +106,6 @@ export function draw(canvas: HTMLCanvasElement, scene: Scene): Doodle {
     if (visible) wake()
   })
   seen.observe(canvas)
-  const dark = matchMedia('(prefers-color-scheme: dark)')
-  dark.addEventListener('change', resize)
   resize()
 
   return {
@@ -113,12 +113,12 @@ export function draw(canvas: HTMLCanvasElement, scene: Scene): Doodle {
       wantTight = on ? 1 : 0
       wake()
     },
+    recolour: resize,
     stop() {
       cancelAnimationFrame(frame)
       visible = false
       sizes.disconnect()
       seen.disconnect()
-      dark.removeEventListener('change', resize)
     },
   }
 }
