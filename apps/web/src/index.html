@@ -1,0 +1,136 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, interactive-widget=resizes-content">
+<title>strangerTalk: text a stranger, random chat with no signup</title>
+<meta name="description" content="Random text chat with strangers. Pick a topic, get matched, and talk. No signup, no photos, and end-to-end encrypted, so only the two of you can read it. 18 and over.">
+<meta property="og:title" content="strangerTalk: text a stranger">
+<meta property="og:description" content="Random text chat. No signup, and only the two of you can read it.">
+<meta name="theme-color" content="#131a2e">
+<script src="/theme.js"></script>
+<link rel="icon" href="/icon.svg" type="image/svg+xml">
+<link rel="preload" href="/fonts/kalam-700-latin.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="/app.css">
+<script type="module" src="/app.js"></script>
+</head>
+<body>
+
+<main id="home" class="sheet">
+  <div class="top">
+    <p class="brand">strangerTalk</p>
+    <button id="theme" class="plain" type="button">Light mode</button>
+  </div>
+  <canvas id="phone" class="doodle phone" role="img" aria-label="Two tin cans joined by a string, with a note that says hi hanging on it"></canvas>
+  <h1>Text a stranger</h1>
+  <p class="lead">You get someone you have never met, one topic, and nothing but words. When the chat ends, it is gone.</p>
+
+  <form id="find">
+    <fieldset>
+      <legend>Talk about</legend>
+      <div class="chips" id="topics"></div>
+    </fieldset>
+    <fieldset>
+      <legend>In</legend>
+      <div class="chips" id="langs"></div>
+    </fieldset>
+    <button class="primary" type="submit">Find someone</button>
+    <p id="count" class="quiet" hidden></p>
+    <noscript><p>strangerTalk encrypts messages in your browser, so it needs JavaScript turned on.</p></noscript>
+  </form>
+
+  <section class="facts">
+    <h2>Only you two can read it</h2>
+    <p>Messages are locked in your browser and opened in theirs. Our server passes them along without being able to read them.</p>
+    <h2>No signup</h2>
+    <p>No account, name or photo. We ask which month you were born, once, and the answer stays on your device.</p>
+    <h2>Skipping is fine</h2>
+    <p>Press Next whenever you like. You will not get the same person again for a day, and after that only if nobody new is free.</p>
+    <h2>The rules</h2>
+    <p>You must be 18 or over. Bad words turn into stars, and the fifth one ends the chat. Links are blocked. If someone makes you uncomfortable, report them: that sends us their last messages, and nothing else.</p>
+  </section>
+</main>
+
+<main id="waiting" class="sheet middle" hidden>
+  <canvas id="plane" class="doodle plane" role="img" aria-label="A paper plane flying in a loop"></canvas>
+  <h2 class="big" role="status">Looking for someone</h2>
+  <p id="waiting-for"></p>
+  <button id="anyone" class="primary" type="button" hidden>Match me on any topic</button>
+  <button id="cancel" class="plain" type="button">Cancel</button>
+</main>
+
+<main id="chat" hidden>
+  <header class="bar">
+    <div>
+      <strong>Stranger</strong>
+      <span id="status" class="quiet" role="status"></span>
+    </div>
+    <div class="tools">
+      <button id="report" class="plain" type="button">Report</button>
+      <button id="block" class="plain" type="button">Block</button>
+      <button id="next" class="outline" type="button">Next</button>
+    </div>
+  </header>
+  <div id="log" class="log" role="log" aria-label="Messages" tabindex="0"></div>
+  <p id="hint" class="hint" role="alert" hidden></p>
+  <form id="composer" class="composer">
+    <textarea id="text" rows="1" maxlength="1000" placeholder="Write a message" aria-label="Write a message" enterkeyhint="send" autocomplete="off"></textarea>
+    <button class="primary" type="submit">Send</button>
+  </form>
+  <div id="over" class="over" hidden>
+    <canvas id="snapped" class="doodle snapped" role="img" aria-label="A tin can with its string cut"></canvas>
+    <div>
+      <p id="over-why" class="big"></p>
+      <button id="again" class="primary" type="button">Find someone new</button>
+      <button id="change" class="plain" type="button">Change topic</button>
+    </div>
+  </div>
+</main>
+
+<main id="blocked" class="sheet middle" hidden>
+  <canvas id="away" class="doodle away" role="img" aria-label="A tin can put away, its string coiled beside it"></canvas>
+  <h2 id="blocked-title" class="big"></h2>
+  <p id="blocked-text"></p>
+  <button id="blocked-back" class="primary" type="button" hidden>Go back</button>
+</main>
+
+<dialog id="birth" aria-labelledby="birth-title">
+  <form method="dialog">
+    <h2 id="birth-title">When were you born?</h2>
+    <p id="birth-text"></p>
+    <div class="pair">
+      <label>Month <select id="birth-month" required></select></label>
+      <label>Year <select id="birth-year" required></select></label>
+    </div>
+    <div class="actions">
+      <button class="plain" type="button" data-close>Cancel</button>
+      <button class="primary" type="submit" value="ok">Continue</button>
+    </div>
+  </form>
+</dialog>
+
+<dialog id="personal" aria-labelledby="personal-title">
+  <form method="dialog">
+    <h2 id="personal-title"></h2>
+    <p>You do not know this person, and you cannot take it back.</p>
+    <div class="actions">
+      <button class="plain" type="submit" value="ok">Send it anyway</button>
+      <button class="primary" type="button" data-close>Keep it private</button>
+    </div>
+  </form>
+</dialog>
+
+<dialog id="reporting" aria-labelledby="reporting-title">
+  <form method="dialog">
+    <h2 id="reporting-title">What happened?</h2>
+    <div id="reasons" class="reasons"></div>
+    <p class="quiet">This ends the chat and sends us up to 20 of their last messages, so we can see what they wrote. Your messages are not sent.</p>
+    <div class="actions">
+      <button class="plain" type="button" data-close>Cancel</button>
+      <button class="primary" type="submit" value="ok">Send report</button>
+    </div>
+  </form>
+</dialog>
+
+</body>
+</html>
