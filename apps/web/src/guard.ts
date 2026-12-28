@@ -13,6 +13,17 @@ export type Decision =
   | { do: 'confirm'; what: Personal }
   | { do: 'refuse'; why: 'empty' | 'link' | 'asl' | 'nudes' }
 
+/** Drops what can break or flip a page's layout: control and direction characters, piles of accents, walls of empty lines. */
+export function plain(raw: string): string {
+  return raw
+    .slice(0, MAX_LENGTH * 4)
+    .replace(/[\u0000-\u0009\u000b-\u001f\u007f-\u009f\u2028\u2029\u202a-\u202e\u2066-\u2069]/g, '')
+    .replace(/(\p{M}{4})\p{M}+/gu, '$1')
+    .replace(/\n{4,}/g, '\n\n\n')
+    .trim()
+    .slice(0, MAX_LENGTH)
+}
+
 export class Guard {
   /** Both people agreed to swear, so only hate and rape words are starred and counted. */
   chill = false
@@ -24,7 +35,7 @@ export class Guard {
   #hints = new Map<string, number>() // each kind counts once in a chat, and none leave this page
 
   outgoing(raw: string, opts: { personalOk?: boolean } = {}): Decision {
-    const text = raw.replace(/[\u0000-\u0009\u000b-\u001f\u007f\u202a-\u202e\u2066-\u2069]/g, '').trim().slice(0, MAX_LENGTH)
+    const text = plain(raw)
     if (!text) return { do: 'refuse', why: 'empty' }
 
     const age = checkAge(text, { asked: this.#theyAskedAge })
@@ -53,7 +64,8 @@ export class Guard {
   }
 
   /** The other browser should have checked already. This is for one that was tampered with. */
-  incoming(text: string): { text: string; minor: boolean } {
+  incoming(raw: string): { text: string; minor: boolean } {
+    const text = plain(raw)
     const minor = checkAge(text, { asked: this.#iAskedAge }) === 'under'
     this.#iAskedAge = false
     if (asksAge(text)) this.#theyAskedAge = true

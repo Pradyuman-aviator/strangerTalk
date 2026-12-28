@@ -34,8 +34,11 @@ export function isAsl(text: string): boolean {
 const BARE = '(?:nudes?|nudies|naked|nangi|nanga|nange|boobs?|tits?|dick|cock|pussy|ass)'
 const SHOW = '(?:send|show|share|give|drop|trade|swap|exchange|bhej\\p{L}*|dikha\\p{L}*|dede|de do|dena|chahiye|want|wanna see|see)'
 const PIC = '(?:pics?|pictures?|photos?|images?|videos?|vids?|selfies?|snaps?|tasveer)'
+// Not \W, which also takes Hindi letters: a gap and a word must never match the same character,
+// or a crafted message takes for ever to check.
+const GAP = '[^\\p{L}\\p{N}_]'
 const NUDES = new RegExp(
-  [`${SHOW}(?:\\W+\\p{L}+){0,3}?\\W+${BARE}`, `${BARE}(?:\\W+\\p{L}+){0,2}?\\W+${SHOW}`, `${BARE}\\W*${PIC}`, '^\\W*nudes?\\W*$'].map((p) => `(?<![\\p{L}])(?:${p})(?!\\p{L})`).join('|'),
+  [`${SHOW}(?:${GAP}+\\p{L}+){0,3}?${GAP}+${BARE}`, `${BARE}(?:${GAP}+\\p{L}+){0,2}?${GAP}+${SHOW}`, `${BARE}${GAP}*${PIC}`, `^${GAP}*nudes?${GAP}*$`].map((p) => `(?<![\\p{L}])(?:${p})(?!\\p{L})`).join('|'),
   'iu',
 )
 

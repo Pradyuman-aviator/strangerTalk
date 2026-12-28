@@ -77,3 +77,14 @@ test('chill mode lifts the stars and the limit, and nothing else', () => {
   for (let i = 0; i < 4; i++) assert.equal(g.outgoing('fuck').do, 'send')
   assert.deepEqual(g.outgoing('fuck'), { do: 'end', kind: 'cuss' }, 'words said in chill mode did not count')
 })
+
+test('text that breaks or flips the page is cleaned on both sides', () => {
+  const g = new Guard()
+  assert.equal(g.incoming('a\u202eb\u0007c\u2028d').text, 'abcd')
+  assert.equal(g.incoming('e' + '\u0301'.repeat(500)).text.length, 5) // an accent tower that would cover the lines above
+  assert.equal(g.incoming('hi' + '\n'.repeat(900) + 'there').text, 'hi\n\n\nthere')
+  assert.equal(g.incoming('x '.repeat(50_000)).text.length, 1000)
+  assert.equal(g.incoming('क्यों नहीं, फ़िल्म देखी?').text, 'क्यों नहीं, फ़िल्म देखी?') // real Hindi stacks marks too
+  assert.equal(g.incoming('👨‍👩‍👧 ❤️').text, '👨‍👩‍👧 ❤️')
+  assert.deepEqual(g.outgoing('\u202e hi'), { do: 'send', text: 'hi' })
+})

@@ -18,10 +18,13 @@ const NUMBERS: Record<string, string> = {
   'स्कूल': 'school', 'कॉलेज': 'college', 'मम्मी': 'mummy', 'पापा': 'papa', 'होमवर्क': 'homework', 'ट्यूशन': 'tuition', 'फोन': 'phone', 'फ\u093cोन': 'phone', 'कल': 'kal', 'आज': 'aaj', 'ने': 'ne', 'ले': 'le', 'मेरा': 'mera', 'मेरे': 'mere', 'मुझे': 'mujhe', 'जाना': 'jana', 'था': 'tha', 'थी': 'thi',
 }
 
+const LONGEST = 2000
+
 /** One spelling for everything: lower case, digits for number words, Latin letters for common Hindi words. */
 export function tidy(text: string): string {
   return text
     .normalize('NFKC')
+    .slice(0, LONGEST) // one character can turn into 18 here
     .toLowerCase()
     .replace(/[०-९]/g, (d) => String(d.charCodeAt(0) - 0x966))
     .replace(/[\p{L}\p{M}]+/gu, (w) => NUMBERS[w] ?? w)
@@ -101,7 +104,9 @@ export function checkAge(message: string, opts: { asked?: boolean; now?: Date } 
 
   if (PLAINLY_UNDER.some((p) => p.test(text))) return 'under'
   // A bare number means an age only right after someone asked for it.
-  const bare = opts.asked && /^(\d{1,2})(?:\s*(?:m|f|yo|yrs?|years?|old|saal|sal|u|you|and|hbu|wbu|lol|bro|only|hai|here|\W))*$/.exec(text)
+  // Every word must be followed by a gap or the end: with only one way to read a message, nobody can
+  // send one that takes for ever to check and freezes the other person's page.
+  const bare = opts.asked && /^(\d{1,2})\W*(?:(?:m|f|yo|(?:yrs?|years?)(?:old)?|old|saal|sal|u|you|and|hbu|wbu|lol|bro|only|hai|here)(?:\W+|$))*$/.exec(text)
   if (bare) add(under(18)(Number(bare[1]), ''))
 
   for (const [pattern, judge] of RULES) {

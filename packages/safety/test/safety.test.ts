@@ -159,3 +159,25 @@ test('asl openers are spotted, real sentences are not', () => {
   each(['asl', 'ASL?', 'a/s/l', 'hi asl pls', 'M', 'are you a girl?', 'ladki ho?', 'girl?'], (s) => assert.ok(isAsl(s), s))
   each(['i like asl, sign language', 'my mom', 'the girl in the movie', 'hi', 'lol', 'boy that was hard', 'm or f', 'm/f?', 'm or f lol'], (s) => assert.ok(!isAsl(s), s))
 })
+
+test('no message takes long to check', () => {
+  // These run on the page of whoever receives a message, so a slow one would freeze a stranger's browser.
+  const bits = ['a', '1', ' ', '- ', '. ', '@', '12 ', 'im ', 'send ', 'send a ', 'nudes ', 'a-', 'i was born ', '15 u ', 'you', '\u00a0', '!', 'bhej', 'insta id ', '\u0301', 'क', 'का ', 'é', 'é ', '\u200b', 'ﷺ', 'x.co', 'im just ']
+  const checks: ((t: string) => unknown)[] = [censor, (t) => checkAge(t, { asked: true }), asksAge, asksNudes, youngHints, hasLink, isAsl, findPersonal]
+  for (const start of ['', '15', 'send ']) {
+    for (const a of bits) {
+      for (const b of ['', ...bits]) {
+        const text = (start + (a + b).repeat(500)).slice(0, 999) + 'Z'
+        const from = performance.now()
+        for (const check of checks) check(text)
+        const took = performance.now() - from
+        assert.ok(took < 250, `${took.toFixed(0)} ms for ${JSON.stringify(text.slice(0, 30))}`)
+      }
+    }
+  }
+})
+
+test('a bare age is still understood after the question', () => {
+  for (const s of ['15', '15 m', '15m', '15 yo', '15 years old', '15yearsold', '15, you?', '15 lol u', '15!!', '15 hai bro']) assert.equal(checkAge(s, { asked: true }), 'under', s)
+  for (const s of ['15 minutes', '20', '15 problems done']) assert.notEqual(checkAge(s, { asked: true }), 'under', s)
+})
