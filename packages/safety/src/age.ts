@@ -15,9 +15,11 @@ const NUMBERS: Record<string, string> = {
   aathvi: '8th', nauvi: '9th', navi: '9th', dasvi: '10th', gyarvi: '11th', gyarahvi: '11th', barvi: '12th', barahvi: '12th',
   'बारह': '12', 'तेरह': '13', 'चौदह': '14', 'पंद्रह': '15', 'पन्द्रह': '15', 'सोलह': '16', 'सत्रह': '17', 'अठारह': '18',
   'मैं': 'mai', 'मेरी': 'meri', 'उम्र': 'umar', 'साल': 'saal', 'का': 'ka', 'की': 'ki', 'हूं': 'hu', 'हूँ': 'hu', 'हु': 'hu', 'है': 'hai', 'कक्षा': 'class', 'क्लास': 'class', 'में': 'me',
+  'स्कूल': 'school', 'कॉलेज': 'college', 'मम्मी': 'mummy', 'पापा': 'papa', 'होमवर्क': 'homework', 'ट्यूशन': 'tuition', 'फोन': 'phone', 'फ\u093cोन': 'phone', 'कल': 'kal', 'आज': 'aaj', 'ने': 'ne', 'ले': 'le', 'मेरा': 'mera', 'मेरे': 'mere', 'मुझे': 'mujhe', 'जाना': 'jana', 'था': 'tha', 'थी': 'thi',
 }
 
-function tidy(text: string): string {
+/** One spelling for everything: lower case, digits for number words, Latin letters for common Hindi words. */
+export function tidy(text: string): string {
   return text
     .normalize('NFKC')
     .toLowerCase()

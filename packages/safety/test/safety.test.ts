@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { asksAge, censor, checkAge, findPersonal, hasLink, isAsl } from '../src/index.ts'
+import { ASK_AT, asksAge, censor, checkAge, findPersonal, hasLink, isAsl, youngHints } from '../src/index.ts'
 
 const now = new Date('2027-01-15')
 const each = <T>(cases: T[], check: (c: T) => void) => cases.forEach(check)
@@ -70,6 +70,50 @@ test('a bare number counts only after someone asked', () => {
   each(['19', '18', '15 minutes', '2'], (s) => assert.equal(checkAge(s, { asked: true, now }), null, s))
   each(['how old are you', 'ur age?', 'age?', 'teri age kya hai', 'asl'], (s) => assert.ok(asksAge(s), s))
   each(['what language', 'ages ago', 'message me'], (s) => assert.ok(!asksAge(s), s))
+})
+
+const score = (...messages: string[]) => [...new Map(messages.flatMap((m) => [...youngHints(m)])).values()].reduce((a, b) => a + b, 0)
+
+test('reading hints stays quick on a long message', () => {
+  const start = performance.now()
+  for (const s of ['my mom '.repeat(140), 'have to go to '.repeat(70), 'a'.repeat(1000), 'my '.repeat(330)]) youngHints(s)
+  assert.ok(performance.now() - start < 100)
+})
+
+test('school life adds up, in English, Hinglish and Hindi', () => {
+  each(
+    [
+      ["my mom won't let me use insta", 'i have homework'],
+      ['mummy ne phone le liya', 'kal school hai yaar'],
+      ['मम्मी ने फोन ले लिया', 'कल स्कूल है'],
+      ['my class teacher is so strict', 'back from school', 'got tuition now'],
+      ['when i grow up i want to make games', 'my school bus is late'],
+      ['my pre boards are next week', 'going to tuition', 'have homework too'],
+    ],
+    (chat) => assert.ok(score(...chat) >= ASK_AT, `${chat.join(' / ')} scored ${score(...chat)}`),
+  )
+})
+
+test('one hint alone never asks, and neither does saying it again', () => {
+  each(["my mom won't let me go out", 'kal school hai', 'i have homework', 'when i grow up i want a dog', 'papa phone le lenge'], (s) => {
+    assert.ok(score(s) < ASK_AT, s)
+    assert.equal(score(s, s, s), score(s), s)
+  })
+})
+
+test('adults who mention school are left alone', () => {
+  each(
+    [
+      ['i miss school', 'my school friends were great back in the days', 'when i was in 9th my mom took my phone'],
+      ['my brother has school tomorrow', "my sister's homework is hard", 'my cousin has pre boards'],
+      ["my dad won't let me go to goa", 'so much homework in my college', 'my hostel wifi is dead'],
+      ['i teach at a school', 'my students have board exams', 'homework to check'],
+      ['old school music', 'school of rock is a great movie', 'homework is a daft punk album'],
+      ['mera college far hai', 'mummy ne khana banaya', 'exam tomorrow, im cooked'],
+      ['have to finish my assignment', 'mid sem next week', 'mom called'],
+    ],
+    (chat) => assert.ok(score(...chat) < ASK_AT, `${chat.join(' / ')} scored ${score(...chat)}`),
+  )
 })
 
 test('personal details get a warning', () => {
