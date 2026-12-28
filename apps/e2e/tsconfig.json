@@ -1,0 +1,1 @@
+{ "extends": "@strangertalk/tsconfig/base.json", "include": ["test"] }
