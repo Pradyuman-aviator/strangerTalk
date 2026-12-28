@@ -120,8 +120,14 @@ async function search() {
   const b = load('blocked')
   if (b && b.until > Date.now()) return block(b.why, b.until)
   if (!load('birth')) {
-    const given = await askBirth('You must be 18 or over. We only ask once, and the answer stays on your device.')
-    if (!given) return
+    // One wrong tap could shut an adult out for years, so the date is shown back before it counts.
+    // Everyone sees the same words: saying "you are too young" here would only teach people to lie.
+    let given: Awaited<ReturnType<typeof askBirth>>
+    do {
+      given = await askBirth('You must be 18 or over. We only ask once, and the answer stays on your device.')
+      if (!given) return
+      $('birth-said').textContent = new Date(given.year, given.month - 1, 1).toLocaleDateString(undefined, { month: 'long', year: 'numeric' })
+    } while (!(await open('birth-check')))
     save('birth', given)
   }
   const birth = load('birth')!
