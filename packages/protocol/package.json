@@ -1,0 +1,16 @@
+{
+  "name": "@strangertalk/protocol",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts",
+    "./contract.json": "./contract.json"
+  },
+  "scripts": {
+    "typecheck": "tsc"
+  },
+  "devDependencies": {
+    "@strangertalk/tsconfig": "*"
+  }
+}
