@@ -1,0 +1,16 @@
+{
+  "name": "@strangertalk/server",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "node scripts/embed.ts && go build -trimpath -ldflags=-s -o bin/ ./cmd/server",
+    "dev": "go run ./cmd/server -dev -web ../web/dist",
+    "test": "go test ./...",
+    "typecheck": "go vet ./..."
+  },
+  "devDependencies": {
+    "@strangertalk/protocol": "*",
+    "@strangertalk/web": "*"
+  }
+}

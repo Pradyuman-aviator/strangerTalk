@@ -1,0 +1,7 @@
+{
+  "extends": ["//"],
+  "tasks": {
+    "build": { "outputs": ["bin/**", "internal/site/dist/**", "!internal/site/dist/.gitkeep"] },
+    "dev": { "with": ["@strangertalk/web#dev"] }
+  }
+}
