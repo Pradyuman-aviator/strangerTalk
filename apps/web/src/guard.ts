@@ -1,6 +1,6 @@
 // Decides what happens to a message before it is encrypted. The server cannot
 // read messages, so these checks can only happen here.
-import { ASK_AT, asksAge, censor, checkAge, findPersonal, hasLink, isAsl, youngHints, type Personal } from '@strangertalk/safety'
+import { ASK_AT, asksAge, asksNudes, censor, checkAge, findPersonal, hasLink, isAsl, youngHints, type Personal } from '@strangertalk/safety'
 
 export const MAX_LENGTH = 1000
 const BAD_WORDS = 5 // the fifth one ends the chat
@@ -11,9 +11,11 @@ export type Decision =
   | { do: 'end'; kind: 'minor' | 'cuss' }
   | { do: 'ask-birth' }
   | { do: 'confirm'; what: Personal }
-  | { do: 'refuse'; why: 'empty' | 'link' | 'asl' }
+  | { do: 'refuse'; why: 'empty' | 'link' | 'asl' | 'nudes' }
 
 export class Guard {
+  /** Both people agreed to swear, so only hate and rape words are starred and counted. */
+  chill = false
   #sent = 0
   #badWords = 0
   #theyAskedAge = false
@@ -31,11 +33,12 @@ export class Guard {
     const score = [...this.#hints.values()].reduce((a, b) => a + b, 0)
     if ((age === 'unsure' || score >= ASK_AT) && !this.#birthConfirmed) return { do: 'ask-birth' }
     if (hasLink(text)) return { do: 'refuse', why: 'link' }
+    if (asksNudes(text)) return { do: 'refuse', why: 'nudes' }
     if (this.#sent < OPENERS && isAsl(text)) return { do: 'refuse', why: 'asl' }
     const what = findPersonal(text)
     if (what && !opts.personalOk) return { do: 'confirm', what }
 
-    const { text: clean, count } = censor(text)
+    const { text: clean, count } = censor(text, this.chill)
     this.#badWords += count
     if (this.#badWords >= BAD_WORDS) return { do: 'end', kind: 'cuss' }
     this.#sent++
@@ -54,7 +57,7 @@ export class Guard {
     const minor = checkAge(text, { asked: this.#iAskedAge }) === 'under'
     this.#iAskedAge = false
     if (asksAge(text)) this.#theyAskedAge = true
-    return { text: censor(text).text, minor }
+    return { text: asksNudes(text) ? text.replace(/\S/gu, '*') : censor(text, this.chill).text, minor }
   }
 }
 

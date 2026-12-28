@@ -62,3 +62,18 @@ test('eighteen means the birthday has certainly passed', () => {
   assert.equal(isAdult(2009, 1, now), false)
   assert.equal(isAdult(2009, 2, now), false)
 })
+
+test('chill mode lifts the stars and the limit, and nothing else', () => {
+  const g = new Guard()
+  g.chill = true
+  for (let i = 0; i < 12; i++) assert.deepEqual(g.outgoing('what the fuck'), { do: 'send', text: 'what the fuck' })
+  assert.equal(g.incoming('bhenchod').text, 'bhenchod')
+  assert.equal(g.incoming('you faggot').text, 'you ******')
+  assert.deepEqual(g.outgoing('send nudes'), { do: 'refuse', why: 'nudes' })
+  assert.deepEqual(g.outgoing('see www.example.com'), { do: 'refuse', why: 'link' })
+  assert.deepEqual(g.outgoing('i am 15'), { do: 'end', kind: 'minor' })
+  g.chill = false
+  assert.equal(g.incoming('fuck').text, '****')
+  for (let i = 0; i < 4; i++) assert.equal(g.outgoing('fuck').do, 'send')
+  assert.deepEqual(g.outgoing('fuck'), { do: 'end', kind: 'cuss' }, 'words said in chill mode did not count')
+})

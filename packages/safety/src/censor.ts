@@ -3,9 +3,9 @@
 // Text is folded to plain letters (FUCK, fück, f4ck, fuuuck), then read once by
 // an Aho-Corasick automaton, so the cost depends on the message length and not
 // on how many words are on the list.
-import { anywhere, beforeChod, harmless, whole } from './words.ts'
+import { always, anywhere, beforeChod, harmless, whole } from './words.ts'
 
-type Word = { letters: string; runs: number[]; whole: boolean }
+type Word = { letters: string; runs: number[]; whole: boolean; always: boolean }
 type Node = { next: Map<string, Node>; fail: Node; ends: Word[] }
 
 /** One character of the message after folding. `gap` is true when a separator comes before it. */
@@ -24,19 +24,20 @@ const INVISIBLE = /[\u0300-\u036f\u093c\u00ad\u200b-\u200f\u2060\ufeff]/
 
 const root = build()
 
-export function censor(text: string): { text: string; count: number } {
+/** With `chill`, only hate and rape words are starred. */
+export function censor(text: string, chill = false): { text: string; count: number } {
   const words = split(text)
   let found: [number, number][] = []
-  for (const w of words) scan(w, found)
+  for (const w of words) scan(w, found, chill)
   // "bhen chod", in two words.
-  for (let i = 1; i < words.length; i++) {
+  for (let i = 1; i < words.length && !chill; i++) {
     if (/^ch+o+d/.test(plain(words[i]!)) && beforeChod.includes(plain(words[i - 1]!))) found.push([words[i - 1]![0]!.from, words[i]!.at(-1)!.to])
   }
   // "f u c k": single letters in a row are read as one word.
   for (let i = 0; i < words.length; i++) {
     let end = i
     while (words[end]?.length === 1) end++
-    if (end - i >= 3) scan(words.slice(i, end).flat(), found)
+    if (end - i >= 3) scan(words.slice(i, end).flat(), found, chill)
     i = Math.max(i, end - 1)
   }
   if (found.length) {
@@ -92,7 +93,7 @@ function split(text: string): Raw[][] {
   return words
 }
 
-function scan(word: Raw[], found: [number, number][]) {
+function scan(word: Raw[], found: [number, number][], chill: boolean) {
   const letters: Letter[] = []
   for (const [i, r] of word.entries()) {
     const closes = i === word.length - 1 || word[i + 1]!.gap
@@ -112,6 +113,7 @@ function scan(word: Raw[], found: [number, number][]) {
     while (node !== root && !node.next.has(l.c)) node = node.fail
     node = node.next.get(l.c) ?? root
     for (const w of node.ends) {
+      if (chill && !w.always) continue
       const hit = letters.slice(i - w.runs.length + 1, i + 1)
       const longEnough = w.runs.every((run, j) => hit[j]!.run >= run) // "as" is not "ass"
       const alone = hit[0]!.opens && l.closes
@@ -123,9 +125,9 @@ function scan(word: Raw[], found: [number, number][]) {
 function build(): Node {
   const start = { next: new Map(), ends: [] } as unknown as Node
   start.fail = start
-  for (const [list, isWhole] of [[anywhere, false], [whole, true]] as const) {
+  for (const [list, isWhole] of [[anywhere, false], [whole, true], [always, true]] as const) {
     for (const spelled of list) {
-      const w: Word = { letters: '', runs: [], whole: isWhole }
+      const w: Word = { letters: '', runs: [], whole: isWhole, always: list === always }
       for (const { c } of split(spelled).flat()) {
         if (w.letters.endsWith(c)) w.runs[w.runs.length - 1]!++
         else {

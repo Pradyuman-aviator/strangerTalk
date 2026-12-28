@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { ASK_AT, asksAge, censor, checkAge, findPersonal, hasLink, isAsl, youngHints } from '../src/index.ts'
+import { ASK_AT, asksAge, asksNudes, censor, checkAge, findPersonal, hasLink, isAsl, youngHints } from '../src/index.ts'
 
 const now = new Date('2027-01-15')
 const each = <T>(cases: T[], check: (c: T) => void) => cases.forEach(check)
@@ -135,6 +135,24 @@ test('everyday Hindi that looks like a bad word is left alone, and the bad one i
     (s) => assert.deepEqual(censor(s), { text: s, count: 0 }, s),
   )
   each(['bhen chod', 'madar chod', 'bhenchod', 'behanchod', 'bhenchhod', 'madarchhod', 'chutiya', 'chhutiya', 'chuttiya', 'chut', 'choot', 'chodu', 'teri maa chod', 'चोद'], (s) => assert.equal(censor(s).count, 1, s))
+})
+
+test('chill mode lets swearing through, but never hate or rape', () => {
+  each(['what the fuck yaar', 'bhenchod kya match tha', 'bhen chod', 'chutiya hai tu', 'f u c k'], (s) => {
+    assert.ok(censor(s).count > 0, s)
+    assert.deepEqual(censor(s, true), { text: s, count: 0 }, s)
+  })
+  each(['nigger', 'you faggot', 'r a p e', 'bhangi', 'retarded'], (s) => assert.equal(censor(s, true).count, 1, s))
+  assert.equal(censor('fuck you nigga', true).text, 'fuck you *****')
+  each(['grape juice', 'drape', 'therapist'], (s) => assert.equal(censor(s).count, 0, s))
+})
+
+test('asking for nude pictures is spotted, talking about art or dogs is not', () => {
+  each(['send nudes', 'nudes?', 'nudes bhej na', 'nud3s bhejo', 'send me your nudes', 'nangi photo bhej', 'boobs dikha', 'show me your boobs', 'n.u.d.e.s bhej', 'want to see naked pics', 'dick pic', 'can we trade nudes', 'SEND NUDE'], (s) => assert.ok(asksNudes(s), s))
+  each(
+    ['send me the notes', 'photo dikha', 'nude lipstick shade is nice', 'he paints nudes at art college', 'show me your dog', 'i can see the assignment', 'see you in class', 'naked eye se dikhta nahi', 'want to pass the exam', 'give me a hug', 'titanic dekhi?', 'nahi chahiye'],
+    (s) => assert.ok(!asksNudes(s), s),
+  )
 })
 
 test('asl openers are spotted, real sentences are not', () => {

@@ -30,3 +30,16 @@ const ASL = /^\W*(?:(?:h+[iae]+y*|hello)\W+)?(?:a\W?s\W?l|age sex location|male 
 export function isAsl(text: string): boolean {
   return ASL.test(text)
 }
+
+const BARE = '(?:nudes?|nudies|naked|nangi|nanga|nange|boobs?|tits?|dick|cock|pussy|ass)'
+const SHOW = '(?:send|show|share|give|drop|trade|swap|exchange|bhej\\p{L}*|dikha\\p{L}*|dede|de do|dena|chahiye|want|wanna see|see)'
+const PIC = '(?:pics?|pictures?|photos?|images?|videos?|vids?|selfies?|snaps?|tasveer)'
+const NUDES = new RegExp(
+  [`${SHOW}(?:\\W+\\p{L}+){0,3}?\\W+${BARE}`, `${BARE}(?:\\W+\\p{L}+){0,2}?\\W+${SHOW}`, `${BARE}\\W*${PIC}`, '^\\W*nudes?\\W*$'].map((p) => `(?<![\\p{L}])(?:${p})(?!\\p{L})`).join('|'),
+  'iu',
+)
+
+/** "send nudes" and the like. It is how blackmail starts, so it is refused whatever the two of them agreed. */
+export function asksNudes(text: string): boolean {
+  return NUDES.test(text.normalize('NFKC').replace(/3/g, 'e').replace(/0/g, 'o').replace(/(?<=\p{L})[._*-](?=\p{L})/gu, ''))
+}

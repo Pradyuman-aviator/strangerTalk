@@ -2,7 +2,7 @@
 // alone, because harmless words contain them: class, Scunthorpe, therapist, grape.
 
 export const anywhere = [
-  'fuck', 'bitch', 'asshole', 'bastard', 'faggot', 'motherfuck', 'bullshit', 'dickhead', 'wanker',
+  'fuck', 'bitch', 'asshole', 'bastard', 'motherfuck', 'bullshit', 'dickhead', 'wanker',
   'chutiya', 'chutiye', 'chutiyap', 'choot', 'madarchod', 'maderchod', 'madrchod', 'bhenchod', 'behenchod', 'bhnchod', 'benchod', 'bahenchod', 'behanchod', 'bahanchod',
   'bhosdi', 'bhosadi', 'bhosda', 'gaand', 'jhant', 'jhaant', 'haramkhor', 'haramzad', 'laudu', 'lavdu',
   'चूतिया', 'चुतिया', 'मादरचोद', 'भेनचोद', 'बहनचोद', 'भोसड़ी', 'गांड', 'गाण्ड', 'लौड़ा', 'रंडी', 'हरामी',
@@ -10,11 +10,17 @@ export const anywhere = [
 
 export const whole = [
   'ass', 'asses', 'shit', 'shits', 'shitty', 'shithead', 'dick', 'dicks', 'cock', 'cocks', 'cunt', 'cunts', 'pussy', 'slut', 'sluts',
-  'whore', 'whores', 'fag', 'fags', 'nigger', 'niggers', 'nigga', 'niggas', 'retard', 'retards', 'retarded', 'rape', 'rapist', 'twat', 'prick',
+  'whore', 'whores', 'twat', 'prick',
   'fck', 'fuk', 'fuking', 'fking', 'fcking', 'stfu',
   'chut', 'chutia', 'bsdk', 'bkl', 'bhosad', 'gand', 'gandu', 'lund', 'lauda', 'laude', 'lawda', 'lawde', 'lavda', 'lavde', 'loda', 'lodu',
   'randi', 'randwa', 'harami', 'harami', 'chodu', 'tatti',
   'लंड', 'चूत', 'चोद', 'गांडू', 'लौडा',
+]
+
+/** Hate and rape. These stay stars even when two people have agreed to swear. */
+export const always = [
+  'faggot', 'faggots', 'fag', 'fags', 'nigger', 'niggers', 'nigga', 'niggas', 'retard', 'retards', 'retarded', 'tranny',
+  'bhangi', 'chamar', 'katua', 'katue', 'rape', 'raped', 'rapist', 'balatkar', 'balatkari', 'बलात्कार', 'बलात्कारी',
 ]
 
 /** "chod" alone is how many people type "leave it", so it only counts after one of these. */
