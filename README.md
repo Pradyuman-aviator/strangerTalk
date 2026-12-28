@@ -32,7 +32,7 @@ flowchart LR
 
 | Folder | What is in it |
 |---|---|
-| `apps/server` | Go: matching, chat rooms, rate limits, reports, serving the site |
+| `apps/server` | Go: matching, chat rooms, limits against floods, reports, serving the site |
 | `apps/web` | TypeScript, no framework: the screens and the chat client |
 | `apps/e2e` | Two real clients talking through the real server |
 | `packages/e2ee` | The encryption |
@@ -62,6 +62,21 @@ The word filter is an Aho-Corasick automaton: one pass over the message, however
 
 Smaller signs, such as school tomorrow, homework or a parent taking the phone, add up to a score. A high score only asks for the birth date again. Signs of college or a job lower it. The points were chosen by hand, not learned from chats, because nobody can read the chats.
 
+### Attacks
+
+| Attack | What stops it |
+|---|---|
+| Sending HTML or script as a message | Messages are only ever shown as text. The page's policy also makes the browser refuse to turn any text into HTML or script |
+| A message built to freeze the other person's page | Every check runs in a bounded time, and a test tries thousands of nasty messages |
+| Downloading the site in a loop to use up its data | Each network has a data budget, and so does the whole site. Fonts stop first, because the page works without them |
+| Opening connections until nobody else fits | Limits for each network, and a line that says nothing for 10 seconds is dropped. When the server is full, a newcomer takes the place of an idle line from the greediest network |
+| One phone using thousands of IPv6 addresses | A whole /56 block counts as one network |
+| Floods of messages, searches, pings or half-sent messages | Each has its own limit. Honest bursts are slowed down, not dropped |
+| Fake reports to get someone banned | The evidence must be real, and more devices on one network count half |
+| Other websites using the chat, or framing this one | The server checks where a connection comes from, and the page refuses to be framed |
+
+The tests for these are in `apps/server/internal/chat/attack_test.go`. Every push is also scanned for known holes in Go and in the packages.
+
 ### Load
 
 On a laptop (i5-13450HX), with the fake people running in the same program and no real network: 2,000 people, 1,000 chats, 16,000 messages in 8 seconds. None were lost, and 99% arrived in about a millisecond.
@@ -72,6 +87,7 @@ On a laptop (i5-13450HX), with the fake people running in the same program and n
 - **The checks run in the browser.** Someone who edits the page can skip the word filter on their side. The other side still checks what arrives.
 - **Age checks are not proof.** People can lie about their birthday, and the school-talk score is a guess that can miss a teenager or question an adult.
 - **Clearing the browser's storage clears a ban.** That is the price of having no accounts.
+- **A large botnet can still take it down.** The limits stop one person or a few networks. Thousands of real addresses together can use up a small free server, or its monthly data.
 - **It runs as one server.** Rooms and bans are in memory, so a restart ends every chat. More than one copy would need shared state.
 
 ## Deploy
