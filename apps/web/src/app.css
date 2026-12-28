@@ -197,7 +197,7 @@ button:disabled { opacity: 0.5; cursor: default; }
 /* ---- writing ---- */
 .hint { margin: 0 14px; padding: 6px 0; color: var(--ink); font-size: 15px; line-height: 1.4; }
 .composer { position: relative; padding: 6px 10px max(10px, env(safe-area-inset-bottom)); }
-.pill { display: grid; grid-template-columns: auto 1fr auto; align-items: end; border: 2px solid var(--quiet); border-radius: 26px 23px 27px 22px / 23px 27px 22px 26px; background: var(--paper); transition: border-color 0.15s; }
+.pill { display: grid; grid-template-columns: auto 1fr auto auto; align-items: end; border: 2px solid var(--quiet); border-radius: 26px 23px 27px 22px / 23px 27px 22px 26px; background: var(--paper); transition: border-color 0.15s; }
 .pill:focus-within, .ready .pill { border-color: var(--ink); }
 .pill textarea { min-width: 0; width: 100%; resize: none; min-height: 46px; max-height: 146px; padding: 11px 6px; line-height: 1.42; border: 0; outline: 0; background: none; field-sizing: content; scrollbar-width: thin; scrollbar-color: var(--quiet) transparent; }
 .pill textarea::placeholder { color: var(--quiet); opacity: 1; }
@@ -207,6 +207,16 @@ button:disabled { opacity: 0.5; cursor: default; }
 #send { width: 0; height: 38px; margin: 4px 6px 4px 0; overflow: hidden; background: var(--ink); color: var(--on-ink); visibility: hidden; opacity: 0; transform: translateX(18px) scale(0.5); transition: width 0.2s ease-out, margin 0.2s, transform 0.22s cubic-bezier(0.3, 1.5, 0.5, 1), opacity 0.15s, visibility 0.22s; }
 #send .icon { margin: 1px 2px 0 0; }
 .ready #send, #send.flown { width: 38px; margin: 4px; visibility: visible; opacity: 1; transform: none; overflow: visible; }
+/* The empty bar offers chill mode in the place where the send button will slide in. */
+#chill { display: grid; align-content: center; gap: 0; width: 46px; font-size: 10.5px; line-height: 1; transition: width 0.2s, opacity 0.15s, visibility 0.2s; }
+#chill:hover, #chill[aria-pressed='true'] { color: var(--ink); }
+#chill[aria-pressed='true'] { font-weight: 700; }
+#chill[aria-pressed='true'] .icon { fill: currentColor; }
+#chill[data-asked='true'] { color: var(--margin); }
+.ready #chill { width: 0; opacity: 0; visibility: hidden; overflow: hidden; }
+.offer { align-self: center; max-width: 100%; margin: 12px 0 4px; padding: 10px 14px 12px; border: 2px solid var(--ink); border-radius: 18px 14px 20px 13px / 14px 19px 13px 18px; background: var(--paper); text-align: center; line-height: 1.4; }
+.offer p { max-width: 38ch; margin: 0 auto 10px; }
+.offer button { min-width: 96px; }
 .replying { grid-column: 1 / -1; display: flex; align-items: center; margin: 6px 6px 0; border-left: 3px solid var(--margin); border-radius: 4px 14px 12px 5px; background: var(--theirs); }
 .replying p { flex: 1; min-width: 0; padding: 4px 0 5px 10px; font-size: 14.5px; line-height: 1.35; }
 .replying b { color: var(--ink); }

@@ -9,7 +9,7 @@ import type { EndReason, FromServer, ReportItem, ToServer } from '@strangertalk/
 /** Points at an earlier message: its number, and whether the one who points wrote it. */
 export type Ref = { n: number; mine: boolean }
 /** What travels inside an encrypted message. A reply carries only a Ref, so nobody can put words in a quote. */
-export type Payload = { text: string; re?: Ref } | { react: number; to: Ref } | { pick: number; round: number } | { swap: number }
+export type Payload = { text: string; re?: Ref } | { react: number; to: Ref } | { pick: number; round: number } | { swap: number } | { chill: boolean }
 export type Match = { topic: string; q: number; side: 0 | 1; code: string }
 
 export type Events = {
@@ -339,6 +339,7 @@ function parse(text: string): Payload | null {
   if (Number.isInteger(p?.react) && to) return { react: p.react as number, to }
   if (Number.isInteger(p?.pick) && Number.isInteger(p?.round)) return { pick: p.pick as number, round: p.round as number }
   if (Number.isInteger(p?.swap)) return { swap: p.swap as number }
+  if (typeof p?.chill === 'boolean') return { chill: p.chill }
   return null
 }
 

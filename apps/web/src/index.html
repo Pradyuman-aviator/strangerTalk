@@ -47,7 +47,7 @@
     <h2>Skipping is fine</h2>
     <p>Press Next whenever you like. You will not get the same person again for a day, and after that only if nobody new is free.</p>
     <h2>The rules</h2>
-    <p>You must be 18 or over. Bad words turn into stars, and the fifth one ends the chat. Links are blocked. If someone makes you uncomfortable, report them: that sends us their last messages, and nothing else.</p>
+    <p>You must be 18 or over. Bad words turn into stars, and the fifth one ends the chat, unless you both turn on chill mode. Never ask for nude pictures. Links are blocked. If someone makes you uncomfortable, report them: that sends us their last messages, and nothing else.</p>
   </section>
 </main>
 
@@ -85,6 +85,7 @@
       </div>
       <button id="emoji" class="round" type="button" aria-label="Emoji" aria-expanded="false" aria-controls="panel" data-icon="smile"></button>
       <textarea id="text" rows="1" maxlength="1000" placeholder="Write a message" aria-label="Write a message" enterkeyhint="send" autocomplete="off"></textarea>
+      <button id="chill" class="round" type="button" aria-pressed="false" data-icon="chill"><span>Chill</span></button>
       <button id="send" class="round" type="submit" aria-label="Send" data-icon="send"></button>
     </div>
     <div id="panel" class="panel" hidden></div>
@@ -140,6 +141,18 @@
     <div class="actions">
       <button class="plain" type="submit" value="ok">Send it anyway</button>
       <button class="primary" type="button" data-close>Keep it private</button>
+    </div>
+  </form>
+</dialog>
+
+<dialog id="chill-ask" aria-labelledby="chill-title">
+  <form method="dialog">
+    <h2 id="chill-title">Turn on chill mode?</h2>
+    <p>Bad words show without stars, and they no longer end the chat. It starts only if they say yes too, and either of you can turn it off.</p>
+    <p class="quiet">Hate, rape words and asking for nude pictures stay blocked.</p>
+    <div class="actions">
+      <button class="plain" type="button" data-close>Not now</button>
+      <button class="primary" type="submit" value="ok">Ask them</button>
     </div>
   </form>
 </dialog>

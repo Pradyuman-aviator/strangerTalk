@@ -161,6 +161,16 @@ test('replies and reactions point at the right message', async () => {
   a.client.leave()
 })
 
+test('chill mode travels as a plain yes or no, and nothing else gets through', async () => {
+  const [a, b] = await pair('tim', 'una', 'gaming')
+  await a.client.say({ chill: 'yes please' } as unknown as Payload)
+  await a.client.say({ chill: true })
+  await a.client.say({ text: 'done' })
+  await b.until('payload', (p) => 'text' in p)
+  assert.deepEqual(b.seen.flatMap((e) => (e[0] === 'payload' ? [e[1]] : [])), [{ chill: true }, { text: 'done' }])
+  a.client.leave()
+})
+
 test('reactions cannot push a nasty message out of a report', async () => {
   const [a, b] = await pair('ron', 'sue', 'opensource')
   const n = await a.client.say({ text: 'the nasty one' })

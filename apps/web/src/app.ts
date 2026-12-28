@@ -3,6 +3,7 @@
 import { away, draw, face, phone, plane, snapped, writing, type Doodle } from '@strangertalk/doodles'
 import { langs, reasons, topics, type EndReason } from '@strangertalk/protocol'
 import { Client, type Match } from './client.ts'
+import { ChillMode, type Change } from './chill.ts'
 import { emojiPanel } from './emoji.ts'
 import { Guard, isAdult } from './guard.ts'
 import { icon, isIcon, loop, svg } from './icons.ts'
@@ -57,6 +58,7 @@ const client = new Client(`${location.protocol === 'https:' ? 'wss' : 'ws'}://${
       const line = thread.find(p.to.n, !p.to.mine)
       if (line) thread.react(line, 'yours', p.react)
     } else if ('pick' in p) question?.theirs(p.round, p.pick)
+    else if ('chill' in p) chilled(chill.hear(p.chill))
     else if (p.swap > (question?.round ?? 0)) ask(p.swap)
   },
   delivered(n) {
@@ -174,6 +176,8 @@ let began = 0
 function startChat(m: Match) {
   clearTimeout(widen)
   guard = new Guard()
+  chill = new ChillMode((want) => void client.say({ chill: want }).catch(() => {}))
+  chilled(null)
   question = null
   unsent.clear()
   live = true
@@ -235,7 +239,7 @@ function portrait(who: Someone, says: string): HTMLElement {
 
 function showStatus() {
   const away = !lineUp || peerAway
-  $('status').textContent = !live ? 'gone' : !lineUp ? 'You are offline, reconnecting' : peerAway ? 'lost connection, waiting for them' : typing ? 'writing' : 'here now'
+  $('status').textContent = !live ? 'gone' : !lineUp ? 'You are offline, reconnecting' : peerAway ? 'lost connection, waiting for them' : typing ? 'writing' : chill.on ? 'chill mode' : 'here now'
   $('status').dataset.is = !live || away ? 'away' : 'here'
   $('chat').classList.toggle('gone', !live)
 }
@@ -319,6 +323,7 @@ async function submit(personalOk = false) {
       return
     case 'refuse':
       if (d.why === 'link') hint('Links are not allowed here. Say it in words instead.')
+      if (d.why === 'nudes') hint('Asking for nude pictures is not allowed here.')
       if (d.why === 'asl') hint('Everyone gets asked that. Try the question above, or say what you did today.')
       return
     case 'confirm':
@@ -357,6 +362,7 @@ function endChat(why: EndReason, until?: number) {
   setTyping(false)
   hint('')
   thread.stop()
+  offer?.remove()
   replyTo(null)
   showPanel(false)
   $('composer').hidden = true
@@ -371,6 +377,45 @@ function endChat(why: EndReason, until?: number) {
   thread.end()
   $('again').focus()
   if (document.hidden) document.title = 'Chat ended | strangerTalk'
+}
+
+// ---- chill mode ----
+
+let chill = new ChillMode(() => {})
+let offer: HTMLElement | null = null
+
+function chilled(what: Change) {
+  guard.chill = chill.on
+  const b = $('chill')
+  b.setAttribute('aria-pressed', String(chill.on))
+  b.dataset.asked = String(chill.mine && !chill.on)
+  b.setAttribute('aria-label', chill.on ? 'Turn chill mode off' : chill.mine ? 'Stop asking for chill mode' : 'Chill mode')
+  if (what !== 'offered') offer?.remove()
+  if (what === 'asked') tell(`Asked ${them.name} for chill mode.`)
+  if (what === 'refused') tell(`${them.name} does not want chill mode.`)
+  if (what === 'on') tell('Chill mode is on: bad words show without stars. Either of you can turn it off.')
+  if (what === 'off') tell('Chill mode is off. Bad words turn into stars again.')
+  if (what === 'offered') {
+    offer = document.createElement('section')
+    offer.className = 'offer'
+    const answer = (yes: boolean, className: string, textContent: string) => {
+      const b = Object.assign(document.createElement('button'), { type: 'button', className, textContent })
+      b.onclick = () => {
+        if (!live) return
+        offer?.remove()
+        chilled(chill.want(yes))
+        if (matchMedia('(pointer: fine)').matches) box.focus()
+      }
+      return b
+    }
+    offer.append(
+      Object.assign(document.createElement('p'), { textContent: `${them.name} wants chill mode: bad words without stars. OK with you?` }),
+      answer(false, 'plain', 'No'),
+      answer(true, 'primary', 'Yes, fine'),
+    )
+    thread.add(offer)
+  }
+  showStatus()
 }
 
 // ---- the opening question ----
@@ -593,7 +638,13 @@ $('emoji').onclick = (e) => {
   if (on && matchMedia('(pointer: coarse)').matches) box.blur() // the panel takes the keyboard's place
 }
 // Tapping these must not take the focus from the box, or a phone would fold its keyboard after every message.
-for (const id of ['send', 'reply-off']) $(id).onmousedown = (e) => e.preventDefault()
+for (const id of ['send', 'chill', 'reply-off']) $(id).onmousedown = (e) => e.preventDefault()
+$('chill').onclick = async () => {
+  if (!live) return
+  if (chill.mine) return chilled(chill.want(false))
+  // They have asked already, so this is a yes and needs no more questions.
+  if ((chill.theirs || (await open('chill-ask'))) && live) chilled(chill.want(true))
+}
 $('send').onanimationend = () => $('send').classList.remove('flown')
 $('reply-off').onclick = () => replyTo(null)
 $('composer').onkeydown = (e) => {
