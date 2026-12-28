@@ -682,4 +682,8 @@ addEventListener('pagehide', (e) => {
   if (!e.persisted) client.leave()
 })
 
+// The oldest trick there is: "paste this in the console to see who you are talking to".
+console.log('%cStop!', 'font: bold 40px sans-serif; color: #e5484d')
+console.log('%cThis is for developers. If someone told you to paste something here, it is a trick: they could read your chat and write as you.', 'font: 16px sans-serif')
+
 home()

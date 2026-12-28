@@ -8,6 +8,7 @@ export const REACTIONS = ['❤️', '😂', '😮', '😢', '👍', '🔥'] as c
 const NAMES = ['Love', 'Funny', 'Wow', 'Sad', 'Agree', 'Fire']
 
 const JOIN = 120_000 // messages this close together share one time
+const LONGEST = 1000 // things kept on screen: a flood of messages must not slow the page down
 const PULL = 56 // how far a finger must drag before letting go means "reply"
 
 export type Line = {
@@ -28,6 +29,7 @@ export class Thread {
   #jump: HTMLButtonElement
   #on: { reply(l: Line): void; react(l: Line, pick: number): void }
   #lines: Line[] = []
+  #count = 0
   #theirName = ''
   #open = false // false once the chat has ended: reading and copying still work
   #tray: { el: HTMLElement; line: Line } | null = null
@@ -58,13 +60,14 @@ export class Thread {
   }
 
   get count(): number {
-    return this.#lines.length
+    return this.#count
   }
 
   start(theirName: string): void {
     this.closeTray()
     this.#log.replaceChildren()
     this.#lines = []
+    this.#count = 0
     this.#theirName = theirName
     this.#open = true
     this.#follow = true
@@ -84,6 +87,7 @@ export class Thread {
     const last = this.#log.lastElementChild
     if (last?.classList.contains('writing')) last.before(el)
     else this.#log.append(el)
+    while (this.#log.childElementCount > LONGEST) this.#dropOldest()
     if (this.#follow || mine) this.end()
   }
 
@@ -141,6 +145,7 @@ export class Thread {
     if (before) before.more.tabIndex = -1
     more.tabIndex = 0 // one stop for the Tab key; the arrow keys go through the rest
     this.#lines.push(line)
+    this.#count++
     if (!mine && !this.#follow) this.#unread++
     this.add(el, mine)
     this.#showJump()
@@ -170,6 +175,15 @@ export class Thread {
   }
 
   // ---- parts ----
+
+  /** Keeps the first two, which say who is here and show the safety pictures. */
+  #dropOldest() {
+    const old = this.#log.children[2]!
+    if (this.#tray?.line.el === old) this.closeTray()
+    old.remove()
+    const i = this.#lines.findIndex((l) => l.el === old)
+    if (i >= 0) this.#lines.splice(i, 1)
+  }
 
   #quote(re: Line): HTMLElement {
     const q = Object.assign(document.createElement('button'), { type: 'button', className: 'quote' })

@@ -336,14 +336,19 @@ function parse(text: string): Payload | null {
     return { text: p.text.slice(0, 1000), ...(re && { re }) }
   }
   const to = ref(p?.to)
-  if (Number.isInteger(p?.react) && to) return { react: p.react as number, to }
-  if (Number.isInteger(p?.pick) && Number.isInteger(p?.round)) return { pick: p.pick as number, round: p.round as number }
-  if (Number.isInteger(p?.swap)) return { swap: p.swap as number }
+  if (whole(p?.react) && to) return { react: p.react, to }
+  if (whole(p?.pick) && whole(p?.round)) return { pick: p.pick, round: p.round }
+  if (whole(p?.swap)) return { swap: p.swap }
   if (typeof p?.chill === 'boolean') return { chill: p.chill }
   return null
 }
 
 function ref(r: unknown): Ref | null {
   const { n, mine } = (r ?? {}) as Record<string, unknown>
-  return Number.isInteger(n) && typeof mine === 'boolean' ? { n: n as number, mine } : null
+  return whole(n) && typeof mine === 'boolean' ? { n, mine } : null
+}
+
+/** A whole number of a sensible size. -1 means "took the reaction back". */
+function whole(n: unknown): n is number {
+  return Number.isInteger(n) && (n as number) >= -1 && (n as number) < 1_000_000
 }
