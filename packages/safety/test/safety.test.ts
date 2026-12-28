@@ -130,6 +130,6 @@ test('links are spotted, sentences and library names are not', () => {
 })
 
 test('asl openers are spotted, real sentences are not', () => {
-  each(['asl', 'ASL?', 'a/s/l', 'hi asl pls', 'm or f', 'm/f?', 'M', 'are you a girl?', 'ladki ho?', 'girl?'], (s) => assert.ok(isAsl(s), s))
-  each(['i like asl, sign language', 'my mom', 'the girl in the movie', 'hi', 'lol', 'boy that was hard'], (s) => assert.ok(!isAsl(s), s))
+  each(['asl', 'ASL?', 'a/s/l', 'hi asl pls', 'M', 'are you a girl?', 'ladki ho?', 'girl?'], (s) => assert.ok(isAsl(s), s))
+  each(['i like asl, sign language', 'my mom', 'the girl in the movie', 'hi', 'lol', 'boy that was hard', 'm or f', 'm/f?', 'm or f lol'], (s) => assert.ok(!isAsl(s), s))
 })

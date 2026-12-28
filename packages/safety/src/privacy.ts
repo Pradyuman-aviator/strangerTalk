@@ -24,9 +24,9 @@ export function hasLink(text: string): boolean {
   return LINK.test(text)
 }
 
-const ASL = /^\W*(?:(?:h+[iae]+y*|hello)\W+)?(?:a\W?s\W?l|age sex location|m\s*(?:or|\/)\s*f|f\s*(?:or|\/)\s*m|male or female|boy or girl|girl or boy|(?:r u |are you |u )?(?:a )?(?:girl|boy|female|male)|ladk[ai] (?:ya|ho|hai)(?: ladk[ai])?|[mf])\W*(?:pls|plz|bro|here)?\W*$/i
+const ASL = /^\W*(?:(?:h+[iae]+y*|hello)\W+)?(?:a\W?s\W?l|age sex location|male or female|boy or girl|girl or boy|(?:r u |are you |u )?(?:a )?(?:girl|boy|female|male)|ladk[ai] (?:ya|ho|hai)(?: ladk[ai])?|[mf])\W*(?:pls|plz|bro|here)?\W*$/i
 
-/** "asl?", "m or f" and friends, but not a normal sentence that has those words in it. */
+/** "asl?" and friends. "m or f" is allowed. Spots the whole message, but not a normal sentence that has those words in it. */
 export function isAsl(text: string): boolean {
   return ASL.test(text)
 }
