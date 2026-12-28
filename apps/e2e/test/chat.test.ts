@@ -146,6 +146,34 @@ test('a report carries proof that the server can check', async () => {
   assert.match(readFileSync(join(data, 'reports.jsonl'), 'utf8'), /something nasty/)
 })
 
+test('replies and reactions point at the right message', async () => {
+  const [a, b] = await pair('pam', 'quin', 'movies')
+  const first = await a.client.say({ text: 'seen anything good?' })
+  const [, n] = (await b.until('payload', (p) => 'text' in p)) as [Payload, number]
+  assert.equal(n, first, 'both sides count a message the same way')
+  await b.client.say({ react: 1, to: { n, mine: false } })
+  await b.client.say({ text: 'yes, two', re: { n, mine: false } })
+  assert.deepEqual((await a.until('payload', (p) => 'react' in p))[0], { react: 1, to: { n: first, mine: false } })
+  assert.deepEqual((await a.until('payload', (p) => 'text' in p))[0], { text: 'yes, two', re: { n: first, mine: false } })
+  // A reference that makes no sense is dropped, and the words still arrive.
+  await b.client.say({ text: 'odd', re: { n: 'x', mine: 1 } } as unknown as Payload)
+  assert.deepEqual((await a.until('payload', (p) => 'text' in p && p.text === 'odd'))[0], { text: 'odd' })
+  a.client.leave()
+})
+
+test('reactions cannot push a nasty message out of a report', async () => {
+  const [a, b] = await pair('ron', 'sue', 'opensource')
+  const n = await a.client.say({ text: 'the nasty one' })
+  for (let i = 0; i < 25; i++) {
+    await a.client.say({ react: i % 6, to: { n, mine: true } })
+    await new Promise((r) => setTimeout(r, i < 15 ? 5 : 180)) // under the server's speed limit
+  }
+  await b.until('payload', (_, last) => last === n + 25)
+  b.client.report('abuse')
+  assert.deepEqual(await b.until('reported'), [true, 1])
+  assert.match(readFileSync(join(data, 'reports.jsonl'), 'utf8'), /the nasty one/)
+})
+
 test('someone who says they are under 18 is out, and cannot search again', async () => {
   const [a, b] = await pair('gus', 'hal', 'gaming')
   a.client.flag('minor')

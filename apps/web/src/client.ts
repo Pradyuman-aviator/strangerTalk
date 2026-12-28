@@ -6,15 +6,18 @@
 import { newKeys, openSession, type Sealed, type Session } from '@strangertalk/e2ee'
 import type { EndReason, FromServer, ReportItem, ToServer } from '@strangertalk/protocol'
 
-/** What travels inside an encrypted message. */
-export type Payload = { text: string } | { pick: number; round: number } | { swap: number }
+/** Points at an earlier message: its number, and whether the one who points wrote it. */
+export type Ref = { n: number; mine: boolean }
+/** What travels inside an encrypted message. A reply carries only a Ref, so nobody can put words in a quote. */
+export type Payload = { text: string; re?: Ref } | { react: number; to: Ref } | { pick: number; round: number } | { swap: number }
 export type Match = { topic: string; q: number; side: 0 | 1; code: string }
 
 export type Events = {
   online(count: number): void
   waiting(): void
   matched(m: Match): void
-  payload(p: Payload): void
+  /** `n` is the number of the message it came in. */
+  payload(p: Payload, n: number): void
   /** The server has every message up to this number. */
   delivered(n: number): void
   typing(): void
@@ -304,10 +307,14 @@ export class Client {
   async #open(room: Room, m: Extract<FromServer, { type: 'msg' }>) {
     try {
       const { text, key } = await (await room.session).open(m)
-      room.evidence.push({ n: m.n, ts: m.ts, text, key, commit: m.commit, stamp: m.stamp })
-      if (room.evidence.length > 20) room.evidence.shift()
       const payload = parse(text)
-      if (payload && room.live) this.#on.payload(payload)
+      if (!payload) return // never shown, so nothing to report
+      // Only words are evidence. Otherwise twenty quick reactions would push a nasty message out.
+      if ('text' in payload) {
+        room.evidence.push({ n: m.n, ts: m.ts, text, key, commit: m.commit, stamp: m.stamp })
+        if (room.evidence.length > 20) room.evidence.shift()
+      }
+      if (room.live) this.#on.payload(payload, m.n)
     } catch {
       // Changed on the way, or not made by our page. Nothing in it can be trusted.
     }
@@ -324,8 +331,18 @@ export class Client {
 /** Another person's browser wrote this, so nothing about its shape is taken for granted. */
 function parse(text: string): Payload | null {
   const p = JSON.parse(text) as Record<string, unknown>
-  if (typeof p?.text === 'string') return { text: p.text.slice(0, 1000) }
+  if (typeof p?.text === 'string') {
+    const re = ref(p.re)
+    return { text: p.text.slice(0, 1000), ...(re && { re }) }
+  }
+  const to = ref(p?.to)
+  if (Number.isInteger(p?.react) && to) return { react: p.react as number, to }
   if (Number.isInteger(p?.pick) && Number.isInteger(p?.round)) return { pick: p.pick as number, round: p.round as number }
   if (Number.isInteger(p?.swap)) return { swap: p.swap as number }
   return null
+}
+
+function ref(r: unknown): Ref | null {
+  const { n, mine } = (r ?? {}) as Record<string, unknown>
+  return Number.isInteger(n) && typeof mine === 'boolean' ? { n: n as number, mine } : null
 }
