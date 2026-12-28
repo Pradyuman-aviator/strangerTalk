@@ -22,7 +22,7 @@ export type EndReason = 'you' | 'left' | 'dropped' | 'age' | 'cuss' | 'safety'
 
 export type FromServer =
   | { type: 'welcome' | 'waiting'; online?: number }
-  | { type: 'matched'; room: string; token: string; side: 0 | 1; pub: string; topic: string; q: number }
+  | { type: 'matched'; room: string; token: string; side: 0 | 1; pub: string; mine: string; topic: string; q: number }
   | { type: 'msg'; n: number; ct: string; commit: string; ts: number; stamp: string }
   | { type: 'ack'; n: number }
   | { type: 'typing' }

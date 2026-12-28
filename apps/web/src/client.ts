@@ -34,12 +34,15 @@ type Room = {
   have: number
   evidence: ReportItem[]
   live: boolean
+  /** Leaving, blocking or a safety stop, kept until the server confirms that the chat is over. */
+  finish: ToServer | null
 }
 type Search = { topic: string; lang: string; any: boolean; keys: Awaited<ReturnType<typeof newKeys>> }
 
 const RETRY = [300, 700, 1500, 3000, 5000]
 const GIVE_UP = 40_000 // the server holds a seat for 30 s after it notices
 const ACK_WAIT = 8_000
+const PROBE_EVERY = 20_000 // a browser cannot see that a line died unless it asks
 
 export class Client {
   #url: string
@@ -51,6 +54,9 @@ export class Client {
   #tries = 0
   #retry: ReturnType<typeof setTimeout> | undefined
   #ackTimer: ReturnType<typeof setTimeout> | undefined
+  #probe: ReturnType<typeof setInterval>
+  #probeTimer: ReturnType<typeof setTimeout> | undefined
+  #report: ToServer | null = null // kept until the server answers
   #downSince = 0
   #search: Search | null = null
   #room: Room | null = null
@@ -61,6 +67,7 @@ export class Client {
     this.#url = url
     this.#device = device
     this.#on = on
+    this.#probe = setInterval(() => this.#check(), PROBE_EVERY)
     this.#connect()
   }
 
@@ -102,15 +109,15 @@ export class Client {
   }
 
   leave(): void {
-    if (this.#room?.live) this.#send({ type: 'leave' })
+    this.#finish({ type: 'leave' })
   }
 
   block(): void {
-    if (this.#room?.live) this.#send({ type: 'block' })
+    this.#finish({ type: 'block' })
   }
 
   flag(kind: 'minor' | 'peer-minor' | 'cuss'): void {
-    if (this.#room?.live) this.#send({ type: 'flag', kind })
+    this.#finish({ type: 'flag', kind })
   }
 
   /** Sends the other person's latest messages with proof that they are real. */
@@ -124,12 +131,15 @@ export class Client {
       if (items.length === 20 || size > 60_000) break
       items.unshift(item)
     }
-    this.#send({ type: 'report', room: room.id, token: room.token, reason, items })
+    this.#report = { type: 'report', room: room.id, token: room.token, reason, items }
+    this.#send(this.#report)
+    this.#check()
   }
 
   /** The network changed, or the tab woke up: check the line now instead of waiting. */
   wake(): void {
-    if (this.#up || this.#closed) return
+    if (this.#closed) return
+    if (this.#up) return this.#check()
     this.#tries = 0
     this.#connect()
   }
@@ -145,6 +155,8 @@ export class Client {
 
   close(): void {
     this.#closed = true
+    clearInterval(this.#probe)
+    clearTimeout(this.#probeTimer)
     clearTimeout(this.#retry)
     clearTimeout(this.#ackTimer)
     this.#ws?.close()
@@ -166,10 +178,14 @@ export class Client {
       const room = this.#room
       if (room?.live) this.#send({ type: 'resume', room: room.id, token: room.token, have: room.have })
       else if (this.#search) this.#ask(this.#search)
+      if (this.#report) this.#send(this.#report)
       if (!room?.live) this.#on.line(true) // in a chat, wait until the seat is ours again
     }
     ws.onmessage = (e) => {
-      if (this.#ws === ws) this.#receive(JSON.parse(e.data as string) as FromServer)
+      if (this.#ws !== ws) return
+      clearTimeout(this.#probeTimer)
+      this.#probeTimer = undefined
+      this.#receive(JSON.parse(e.data as string) as FromServer)
     }
     ws.onclose = () => {
       if (this.#ws !== ws) return
@@ -178,7 +194,24 @@ export class Client {
     }
   }
 
+  /** Any answer proves the line works. None within a few seconds means it is dead. */
+  #check() {
+    if (!this.#up || this.#probeTimer) return
+    this.#send({ type: 'hello', device: this.#device })
+    this.#probeTimer = setTimeout(() => this.drop(), ACK_WAIT)
+  }
+
+  #finish(m: ToServer) {
+    const room = this.#room
+    if (!room?.live) return
+    room.finish = m
+    this.#send(m)
+    this.#check()
+  }
+
   #lost() {
+    clearTimeout(this.#probeTimer)
+    this.#probeTimer = undefined
     clearTimeout(this.#ackTimer)
     this.#ackTimer = undefined
     if (this.#closed) return
@@ -222,6 +255,7 @@ export class Client {
         this.#search = null
         return this.#on.banned(m.why, m.until)
       case 'reported':
+        this.#report = null
         return this.#on.reported(m.why !== 'failed', m.count ?? 0)
       case 'ended':
         if (room?.live) this.#over(m.why, m.until)
@@ -246,6 +280,7 @@ export class Client {
       case 'resumed':
         room.outbox = room.outbox.filter((s) => s.n > m.got)
         if (m.got) this.#on.delivered(m.got)
+        if (room.finish) return this.#finish(room.finish)
         for (const s of room.outbox) this.#sendSealed(s)
         this.#on.line(true)
         return this.#on.peer(m.state)
@@ -255,9 +290,10 @@ export class Client {
   #start(m: Matched) {
     const search = this.#search
     if (!search) return this.#send({ type: 'leave' }) // cancelled a moment too late
+    if (search.keys.pub !== m.mine) return // an answer to an older search, which the newer one has already ended
     this.#search = null
     const session = openSession({ ...search.keys, peerPub: m.pub, room: m.room, side: m.side })
-    const room: Room = { id: m.room, token: m.token, session, outbox: [], have: 0, evidence: [], live: true }
+    const room: Room = { id: m.room, token: m.token, session, outbox: [], have: 0, evidence: [], live: true, finish: null }
     this.#room = room
     session.then(
       (s) => room.live && this.#on.matched({ topic: m.topic, q: m.q, side: m.side, code: s.code }),

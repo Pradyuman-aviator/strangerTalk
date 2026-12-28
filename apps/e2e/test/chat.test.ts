@@ -4,7 +4,7 @@ import assert from 'node:assert/strict'
 import { spawn, type ChildProcess } from 'node:child_process'
 import { once } from 'node:events'
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
-import { createServer } from 'node:net'
+import { connect, createServer, type Server } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after, before, test } from 'node:test'
@@ -41,13 +41,13 @@ after(() => everyone.forEach((p) => p.client.close()))
 class Person {
   seen: Seen[] = []
   client: Client
-  constructor(name: string) {
+  constructor(name: string, at = address) {
     const on = new Proxy({}, { get: (_, kind) => (...args: unknown[]) => this.seen.push([kind, ...args] as Seen) }) as Events
-    this.client = new Client(`ws://${address}/ws`, name.padEnd(16, '-'), on)
+    this.client = new Client(`ws://${at}/ws`, name.padEnd(16, '-'), on)
     everyone.push(this)
   }
-  async until<K extends Seen[0]>(kind: K, ok: (...args: Extract<Seen, [K, ...any[]]> extends [K, ...infer A] ? A : never) => boolean = () => true) {
-    for (let i = 0; i < 400; i++) {
+  async until<K extends Seen[0]>(kind: K, ok: (...args: Extract<Seen, [K, ...any[]]> extends [K, ...infer A] ? A : never) => boolean = () => true, ms = 8000) {
+    for (let i = 0; i < ms / 20; i++) {
       const hit = this.seen.find(([k, ...args]) => k === kind && (ok as (...a: unknown[]) => boolean)(...args))
       if (hit) return hit.slice(1)
       await new Promise((r) => setTimeout(r, 20))
@@ -56,6 +56,40 @@ class Person {
   }
   get texts() {
     return this.seen.flatMap((e) => (e[0] === 'payload' && 'text' in (e[1] as Payload) ? [(e[1] as { text: string }).text] : []))
+  }
+}
+
+const doors: Server[] = []
+after(() => doors.forEach((d) => d.close()))
+
+/** A bad network in front of the server. */
+async function door() {
+  const target = Number(address.split(':')[1])
+  let era = 0
+  const held: (() => void)[] = []
+  let slow = false
+  const server = createServer((from) => {
+    const mine = era // silence() kills the lines open now, not the ones that come after
+    const to = connect(target, '127.0.0.1')
+    from.on('data', (x) => mine === era && to.write(x))
+    to.on('data', (x) => {
+      const pass = () => mine === era && !from.destroyed && from.write(x)
+      if (slow) held.push(pass)
+      else pass()
+    })
+    for (const s of [from, to]) s.on('error', () => {}).on('close', () => (from.destroy(), to.destroy()))
+  }).listen(0, '127.0.0.1')
+  doors.push(server)
+  await once(server, 'listening')
+  return {
+    address: `127.0.0.1:${(server.address() as { port: number }).port}`,
+    /** Open lines stay open but pass nothing on, like a phone that lost its signal. */
+    silence: () => void era++,
+    /** While true, answers are held back; then they arrive all at once. */
+    set slow(on: boolean) {
+      slow = on
+      if (!on) for (const pass of held.splice(0)) pass()
+    },
   }
 }
 
@@ -119,6 +153,52 @@ test('someone who says they are under 18 is out, and cannot search again', async
   await b.until('ended', (why) => why === 'safety')
   await a.client.find('gaming', 'en')
   await a.until('banned', (why) => why === 'age')
+})
+
+test('a match that answers an older search is thrown away', async () => {
+  const line = await door()
+  const [a, b, c] = [new Person('ivy', line.address), new Person('jon'), new Person('kim')]
+  await a.client.find('movies', 'en')
+  await a.until('waiting')
+  line.slow = true // the news that b was found is still on its way
+  await b.client.find('movies', 'en')
+  await b.until('matched')
+  a.client.cancel()
+  await a.client.find('college', 'en')
+  await b.until('ended', (why) => why === 'left')
+  line.slow = false
+  await c.client.find('college', 'en')
+  const [n] = (await c.until('matched')) as [Match]
+  await a.until('matched', (m) => m.code === n.code)
+  assert.equal(a.seen.filter(([k]) => k === 'matched').length, 1, 'the old match never reached the screen')
+  await c.client.say({ text: 'can you read this?' })
+  await a.until('payload', (p) => 'text' in p && p.text === 'can you read this?')
+})
+
+test('leaving, flags and reports still count when the line is down', async () => {
+  const [a, b] = await pair('lee', 'max', 'opensource')
+  a.client.drop()
+  a.client.leave()
+  await b.until('ended', (why) => why === 'left')
+  const [c, d] = await pair('ned', 'oli', 'opensource')
+  await c.client.say({ text: 'something nasty' })
+  await d.until('payload')
+  d.client.drop()
+  d.client.report('abuse')
+  assert.deepEqual(await d.until('reported'), [true, 1])
+  await c.until('ended')
+})
+
+test('a line that dies without a word is noticed', async () => {
+  const line = await door()
+  const p = new Person('pam', line.address)
+  await p.client.find('music', 'hi')
+  await p.until('waiting')
+  line.silence()
+  p.client.wake() // what the page does when the phone is unlocked
+  await p.until('line', (up) => up === false, 12_000)
+  p.seen.length = 0
+  await p.until('waiting') // back in the queue by itself
 })
 
 test('the site is served with a policy that lets only our own code run', async () => {
