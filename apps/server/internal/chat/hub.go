@@ -1,0 +1,465 @@
+package chat
+
+import (
+	"crypto/rand"
+	"crypto/subtle"
+	"encoding/json"
+	"log"
+	mathrand "math/rand/v2"
+	"slices"
+	"sync"
+	"time"
+
+	"github.com/Pradyuman-aviator/strangerTalk/apps/server/internal/franking"
+	"github.com/Pradyuman-aviator/strangerTalk/apps/server/internal/match"
+	"github.com/Pradyuman-aviator/strangerTalk/apps/server/internal/report"
+)
+
+// Hub owns every waiting ticket and live room.
+//
+// One mutex guards all of it. Each critical section is a few map lookups, so
+// the lock is held for microseconds, and "matched with two people at once"
+// cannot happen. If it ever shows up in a profile, rooms are independent and
+// can be split across shards by room id.
+type Hub struct {
+	mu      sync.Mutex
+	match   *match.Matcher[*Conn]
+	rooms   map[string]*Room
+	recent  map[string]*Room // ended chats that can still be reported
+	conns   map[*Conn]struct{}
+	perIP   map[string]int
+	bans    map[string]ban
+	rude    map[string]time.Time            // device -> last time a chat ended over bad words
+	reports map[string]map[string]time.Time // reported device -> reporter -> when
+
+	stamper  *franking.Stamper
+	store    *report.Store
+	now      func() time.Time
+	grace    time.Duration
+	maxPerIP int
+}
+
+type ban struct {
+	until time.Time
+	why   string
+}
+
+// Room is one chat between two people.
+type Room struct {
+	id    string
+	topic string
+	sides [2]*seat
+	ended time.Time
+}
+
+type seat struct {
+	device string
+	pub    string
+	token  string // proves a reconnecting browser owns this seat
+	conn   *Conn  // nil while they are away
+	last   uint64 // number of the last message accepted from this seat
+	sent   []Out  // their latest messages, still encrypted, for replay
+	timer  *time.Timer
+}
+
+// Options configures a Hub. Zero values give production defaults.
+type Options struct {
+	Relaxed  bool // development: any two tabs may be matched, repeatedly
+	Store    *report.Store
+	Now      func() time.Time
+	Grace    time.Duration
+	MaxPerIP int
+}
+
+func NewHub(o Options) *Hub {
+	if o.Now == nil {
+		o.Now = time.Now
+	}
+	if o.Grace == 0 {
+		o.Grace = reconnectGrace
+	}
+	if o.MaxPerIP == 0 {
+		o.MaxPerIP = 400 // a whole college can share one address, so this stays high
+	}
+	return &Hub{
+		match:    match.New[*Conn](Topics, o.Relaxed, o.Now),
+		rooms:    map[string]*Room{},
+		recent:   map[string]*Room{},
+		conns:    map[*Conn]struct{}{},
+		perIP:    map[string]int{},
+		bans:     map[string]ban{},
+		rude:     map[string]time.Time{},
+		reports:  map[string]map[string]time.Time{},
+		stamper:  franking.New(),
+		store:    o.Store,
+		now:      o.Now,
+		grace:    o.Grace,
+		maxPerIP: o.MaxPerIP,
+	}
+}
+
+// Janitor clears out expired records once a minute, for ever.
+func (h *Hub) Janitor() {
+	for range time.Tick(time.Minute) {
+		h.sweep()
+	}
+}
+
+func (h *Hub) sweep() {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	now := h.now()
+	for id, r := range h.recent {
+		if now.Sub(r.ended) > reportWindow {
+			delete(h.recent, id)
+		}
+	}
+	for d, b := range h.bans {
+		if now.After(b.until) {
+			delete(h.bans, d)
+		}
+	}
+	for d, at := range h.rude {
+		if now.Sub(at) > 24*time.Hour {
+			delete(h.rude, d)
+		}
+	}
+	for d, by := range h.reports {
+		for who, at := range by {
+			if now.Sub(at) > 24*time.Hour {
+				delete(by, who)
+			}
+		}
+		if len(by) == 0 {
+			delete(h.reports, d)
+		}
+	}
+	h.match.Forget()
+}
+
+// Online is how many people are connected.
+func (h *Hub) Online() int {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return len(h.conns)
+}
+
+func (h *Hub) add(c *Conn) bool {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.perIP[c.ip] >= h.maxPerIP {
+		return false
+	}
+	h.perIP[c.ip]++
+	h.conns[c] = struct{}{}
+	return true
+}
+
+func (h *Hub) remove(c *Conn) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if _, ok := h.conns[c]; !ok {
+		return
+	}
+	delete(h.conns, c)
+	if h.perIP[c.ip]--; h.perIP[c.ip] <= 0 {
+		delete(h.perIP, c.ip)
+	}
+	h.stopWaiting(c)
+
+	r := c.room
+	if r == nil || r.sides[c.side].conn != c {
+		return
+	}
+	// Hold their seat for a while instead of ending the chat.
+	s := r.sides[c.side]
+	s.conn = nil
+	c.room = nil
+	r.tell(1-c.side, Out{Type: "peer", State: "away"})
+	var t *time.Timer
+	t = time.AfterFunc(h.grace, func() {
+		h.mu.Lock()
+		defer h.mu.Unlock()
+		if s.timer == t { // still the same absence
+			h.end(r, "dropped", "dropped")
+		}
+	})
+	s.timer = t
+}
+
+// handle runs one message from a browser.
+func (h *Hub) handle(c *Conn, m *In) {
+	if m.Type == "report" {
+		h.report(c, m)
+		return
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+
+	if m.Type == "hello" {
+		if c.device == "" && validID(m.Device) {
+			c.device = m.Device
+		}
+		c.push(Out{Type: "welcome", Online: len(h.conns)})
+		return
+	}
+	if c.device == "" {
+		return // nothing else is allowed before hello
+	}
+
+	switch m.Type {
+	case "find":
+		h.find(c, m)
+	case "anyone":
+		if t := c.ticket; t != nil && !t.Any {
+			t.Any = true
+			h.seek(c, t)
+		}
+	case "cancel":
+		h.stopWaiting(c)
+	case "resume":
+		h.resume(c, m)
+	default:
+		if c.room != nil {
+			h.inRoom(c, m)
+		}
+	}
+}
+
+func (h *Hub) find(c *Conn, m *In) {
+	if c.room != nil || !slices.Contains(Topics, m.Topic) || !slices.Contains(Langs, m.Lang) || len(m.Pub) < 40 || len(m.Pub) > 200 {
+		return
+	}
+	if b, ok := h.bans[c.device]; ok && h.now().Before(b.until) {
+		c.push(Out{Type: "banned", Why: b.why, Until: b.until.UnixMilli()})
+		return
+	}
+	h.stopWaiting(c)
+	h.seek(c, &match.Ticket[*Conn]{Device: c.device, Topic: m.Topic, Lang: m.Lang, Pub: m.Pub, Any: m.Topic == match.Anything, Owner: c})
+}
+
+func (h *Hub) seek(c *Conn, t *match.Ticket[*Conn]) {
+	p := h.match.Find(t)
+	if p == nil {
+		c.ticket = t
+		c.push(Out{Type: "waiting", Online: len(h.conns)})
+		return
+	}
+	c.ticket, p.Owner.ticket = nil, nil
+	h.match.Met(t.Device, p.Device)
+
+	r := &Room{id: randomID(), topic: match.SharedTopic(t, p)}
+	q := mathrand.IntN(1000) // the browser turns this into one of its opening questions
+	for i, tk := range []*match.Ticket[*Conn]{p, t} {
+		r.sides[i] = &seat{device: tk.Device, pub: tk.Pub, token: randomID(), conn: tk.Owner}
+		tk.Owner.room, tk.Owner.side = r, i
+	}
+	h.rooms[r.id] = r
+	for i, s := range r.sides {
+		s.conn.push(Out{Type: "matched", Room: r.id, Token: s.token, Side: i, Pub: r.sides[1-i].pub, Topic: r.topic, Q: q})
+	}
+}
+
+func (h *Hub) stopWaiting(c *Conn) {
+	if c.ticket != nil {
+		h.match.Cancel(c.ticket)
+		c.ticket = nil
+	}
+}
+
+func (h *Hub) inRoom(c *Conn, m *In) {
+	r, me := c.room, c.room.sides[c.side]
+	switch m.Type {
+	case "msg":
+		if m.CT == "" || len(m.CT) > maxCipher || len(m.Commit) > 64 {
+			return
+		}
+		if m.N > me.last+1 {
+			return // a gap: the browser resends everything unacknowledged, in order
+		}
+		if m.N <= me.last { // already delivered, the first ack got lost
+			c.push(Out{Type: "ack", N: m.N})
+			return
+		}
+		me.last = m.N
+		ts := h.now().UnixMilli()
+		out := Out{Type: "msg", N: m.N, CT: m.CT, Commit: m.Commit, TS: ts, Stamp: h.stamper.Stamp(r.id, c.side, m.N, ts, m.Commit)}
+		me.sent = append(me.sent, out)
+		if len(me.sent) > replayWindow {
+			me.sent = append([]Out(nil), me.sent[len(me.sent)-replayWindow:]...)
+		}
+		r.tell(1-c.side, out)
+		c.push(Out{Type: "ack", N: m.N})
+	case "typing":
+		r.tell(1-c.side, Out{Type: "typing"})
+	case "leave":
+		h.end(r, "you", "left", c.side)
+	case "block":
+		h.match.Block(r.sides[0].device, r.sides[1].device)
+		h.end(r, "you", "left", c.side)
+	case "flag":
+		h.flag(c, r, m.Kind)
+	}
+}
+
+// flag acts on what a browser's own checks found. It carries no chat text.
+func (h *Hub) flag(c *Conn, r *Room, kind string) {
+	now := h.now()
+	switch kind {
+	case "minor": // this person said they are under 18
+		h.bans[c.device] = ban{now.Add(30 * 24 * time.Hour), "age"}
+		h.end(r, "age", "safety", c.side)
+	case "peer-minor": // the other person did, and their browser did not stop them
+		h.end(r, "safety", "safety")
+	case "cuss":
+		length := 10 * time.Minute
+		if at, ok := h.rude[c.device]; ok && now.Sub(at) < 24*time.Hour {
+			length = 24 * time.Hour
+		}
+		h.rude[c.device] = now
+		h.bans[c.device] = ban{now.Add(length), "cuss"}
+		h.end(r, "cuss", "safety", c.side)
+	}
+}
+
+// resume puts a returning browser back in its seat and replays what it missed.
+func (h *Hub) resume(c *Conn, m *In) {
+	r := h.rooms[m.Room]
+	if r == nil || c.room != nil {
+		c.push(Out{Type: "ended", Why: "dropped"})
+		return
+	}
+	for i, s := range r.sides {
+		if s.device != c.device || subtle.ConstantTimeCompare([]byte(s.token), []byte(m.Token)) != 1 {
+			continue
+		}
+		if s.timer != nil {
+			s.timer.Stop()
+			s.timer = nil
+		}
+		if old := s.conn; old != nil { // the old line is dead but has not timed out yet
+			old.room = nil
+			old.close()
+		}
+		h.stopWaiting(c)
+		s.conn, c.room, c.side = c, r, i
+		peer := r.sides[1-i]
+		state := "here"
+		if peer.conn == nil {
+			state = "away"
+		}
+		c.push(Out{Type: "resumed", Got: s.last, State: state})
+		for _, out := range peer.sent {
+			if out.N > m.Have {
+				c.push(out)
+			}
+		}
+		r.tell(1-i, Out{Type: "peer", State: "back"})
+		return
+	}
+	c.push(Out{Type: "ended", Why: "dropped"})
+}
+
+// end closes a room. With a side given, that side is told whySide and the
+// other whyOther; without one, both are told whyOther.
+func (h *Hub) end(r *Room, whySide, whyOther string, side ...int) {
+	if h.rooms[r.id] == nil {
+		return
+	}
+	delete(h.rooms, r.id)
+	r.ended = h.now()
+	h.recent[r.id] = r
+	for i, s := range r.sides {
+		if s.timer != nil {
+			s.timer.Stop()
+		}
+		why := whyOther
+		if len(side) > 0 && side[0] == i {
+			why = whySide
+		}
+		out := Out{Type: "ended", Why: why}
+		if b, ok := h.bans[s.device]; ok && h.now().Before(b.until) {
+			out.Until = b.until.UnixMilli()
+		}
+		if s.conn != nil {
+			s.conn.push(out)
+			s.conn.room = nil
+		}
+		s.conn, s.sent = nil, nil
+	}
+}
+
+func (r *Room) tell(side int, o Out) {
+	if c := r.sides[side].conn; c != nil {
+		c.push(o)
+	}
+}
+
+// report checks the evidence, saves what is genuine and acts on repeat offenders.
+func (h *Hub) report(c *Conn, m *In) {
+	h.mu.Lock()
+	r := h.rooms[m.Room]
+	if r == nil {
+		r = h.recent[m.Room]
+	}
+	side := -1
+	if r != nil && c.device != "" {
+		for i, s := range r.sides {
+			if s.device == c.device && subtle.ConstantTimeCompare([]byte(s.token), []byte(m.Token)) == 1 {
+				side = 1 - i
+			}
+		}
+	}
+	h.mu.Unlock()
+	if side < 0 || len(m.Items) > maxReportItems {
+		return
+	}
+
+	var proof []report.Evidence
+	for _, it := range m.Items {
+		if h.stamper.Genuine(r.id, side, it) {
+			proof = append(proof, report.Evidence{At: time.UnixMilli(it.TS), Text: it.Text})
+		}
+	}
+	accused := r.sides[side].device
+	reason := m.Reason
+	if !slices.Contains(Reasons, reason) {
+		reason = "other"
+	}
+
+	h.mu.Lock()
+	if len(proof) > 0 {
+		if h.reports[accused] == nil {
+			h.reports[accused] = map[string]time.Time{}
+		}
+		h.reports[accused][c.device] = h.now()
+		if len(h.reports[accused]) >= 3 { // three different people in a day
+			h.bans[accused] = ban{h.now().Add(24 * time.Hour), "reports"}
+		}
+	}
+	h.match.Block(c.device, accused)
+	h.end(r, "you", "left", 1-side)
+	h.mu.Unlock()
+
+	if h.store != nil {
+		err := h.store.Save(report.Report{At: h.now(), Reason: reason, Reporter: c.device, Accused: accused, Rejected: len(m.Items) - len(proof), Messages: proof})
+		if err != nil {
+			log.Printf("could not save a report: %v", err)
+			c.push(Out{Type: "reported", Why: "failed"})
+			return
+		}
+	}
+	c.push(Out{Type: "reported", Count: len(proof)})
+}
+
+func randomID() string { return rand.Text() }
+
+func validID(s string) bool { return len(s) >= 16 && len(s) <= 64 }
+
+func encode(o Out) []byte {
+	b, err := json.Marshal(o)
+	if err != nil {
+		panic(err) // Out holds only strings and numbers
+	}
+	return b
+}
