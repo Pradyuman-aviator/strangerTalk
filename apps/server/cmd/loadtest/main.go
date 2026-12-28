@@ -56,7 +56,7 @@ func main() {
 		log.Fatal(err)
 	}
 	hub := chat.NewHub(chat.Options{Store: store, MaxPerIP: *people})
-	srv := httptest.NewServer(http.HandlerFunc(hub.Serve(false)))
+	srv := httptest.NewServer(http.HandlerFunc(hub.Serve("")))
 	defer srv.Close()
 	url := "ws" + strings.TrimPrefix(srv.URL, "http")
 

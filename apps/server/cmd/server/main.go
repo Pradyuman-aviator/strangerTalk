@@ -20,7 +20,7 @@ import (
 func main() {
 	dev := flag.Bool("dev", false, "let two tabs of one browser meet, again and again")
 	from := flag.String("web", "", "serve the site from this folder instead of the copy built into the program")
-	proxy := flag.Bool("proxy", false, "trust the X-Forwarded-For header from the proxy in front of this server")
+	ipHeader := flag.String("ip-header", "", "header in which the proxy in front of this server puts the visitor's address, such as CF-Connecting-IP")
 	addr := flag.String("addr", "", "address to listen on (default 127.0.0.1:8090, or :$PORT when PORT is set)")
 	data := flag.String("data", "data", "folder for reports")
 	flag.Parse()
@@ -51,7 +51,7 @@ func main() {
 	}
 
 	mux := http.NewServeMux()
-	mux.HandleFunc("GET /ws", hub.Serve(*proxy))
+	mux.HandleFunc("GET /ws", hub.Serve(*ipHeader))
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) { w.Write([]byte("ok\n")) })
 	mux.Handle("GET /", pages)
 

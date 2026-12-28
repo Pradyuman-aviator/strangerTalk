@@ -76,7 +76,7 @@ On a laptop (i5-13450HX), with the fake people running in the same program and n
 
 ## Deploy
 
-The `Dockerfile` makes one small image that listens on `$PORT`. It needs a host that allows WebSockets and runs a single copy. The program trusts the last address in `X-Forwarded-For`, so put it behind a proxy that sets that header. Reports are written to `/data`; without a permanent disk there, they are lost on restart.
+The `Dockerfile` makes one small image that listens on `$PORT`. It needs a host that allows WebSockets and runs a single copy. The image reads each visitor's address from `CF-Connecting-IP`, which Cloudflare sets, and Render sits behind Cloudflare. On any other host, change `-ip-header` in the `Dockerfile` to the header that host sets, or visitors can fake their address. Reports are written to `/data`; without a permanent disk there, they are lost on restart.
 
 ## Credits
 

@@ -36,7 +36,7 @@ func start(t *testing.T, grace time.Duration) *server {
 		t.Fatal(err)
 	}
 	hub := NewHub(Options{Grace: grace, Store: store})
-	srv := httptest.NewServer(hub.Serve(false))
+	srv := httptest.NewServer(hub.Serve(""))
 	t.Cleanup(srv.Close)
 	return &server{t, hub, "ws" + strings.TrimPrefix(srv.URL, "http"), dir}
 }

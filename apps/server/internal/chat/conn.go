@@ -37,8 +37,9 @@ type Conn struct {
 	side   int
 }
 
-// Serve upgrades a request to a WebSocket and runs it until it closes.
-func (h *Hub) Serve(trustProxy bool) http.HandlerFunc {
+// Serve upgrades a request to a WebSocket and runs it until it closes. Behind a
+// proxy, ipHeader names the header that holds the visitor's address.
+func (h *Hub) Serve(ipHeader string) http.HandlerFunc {
 	// With CheckOrigin unset, gorilla refuses pages served from any other host.
 	up := websocket.Upgrader{ReadBufferSize: 1024, WriteBufferSize: 1024}
 	return func(w http.ResponseWriter, r *http.Request) {
@@ -46,7 +47,7 @@ func (h *Hub) Serve(trustProxy bool) http.HandlerFunc {
 		if err != nil {
 			return // Upgrade has already answered with the error
 		}
-		c := &Conn{ws: ws, send: make(chan []byte, sendQueue), done: make(chan struct{}), ip: clientIP(r, trustProxy)}
+		c := &Conn{ws: ws, send: make(chan []byte, sendQueue), done: make(chan struct{}), ip: clientIP(r, ipHeader)}
 		if !h.add(c) {
 			ws.WriteControl(websocket.CloseMessage, websocket.FormatCloseMessage(websocket.CloseTryAgainLater, "busy"), time.Now().Add(writeWait))
 			ws.Close()
@@ -132,11 +133,11 @@ func (c *Conn) close() {
 	})
 }
 
-func clientIP(r *http.Request, trustProxy bool) string {
-	if trustProxy {
-		// The proxy in front of us adds the address it saw at the end.
+func clientIP(r *http.Request, header string) string {
+	if header != "" {
+		// A proxy that adds to a list puts the address it saw at the end.
 		// Anything before that was sent by the visitor and can be faked.
-		parts := strings.Split(r.Header.Get("X-Forwarded-For"), ",")
+		parts := strings.Split(r.Header.Get(header), ",")
 		if ip := strings.TrimSpace(parts[len(parts)-1]); ip != "" {
 			return ip
 		}

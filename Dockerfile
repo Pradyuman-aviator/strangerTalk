@@ -19,4 +19,4 @@ COPY --from=server /out/server /server
 COPY --from=server --chown=nonroot:nonroot /out/data /data
 ENV PORT=8080
 EXPOSE 8080
-ENTRYPOINT ["/server", "-proxy", "-data", "/data"]
+ENTRYPOINT ["/server", "-ip-header", "CF-Connecting-IP", "-data", "/data"]
