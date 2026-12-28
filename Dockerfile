@@ -3,9 +3,10 @@ WORKDIR /src
 COPY package.json package-lock.json ./
 COPY packages ./packages
 COPY apps ./apps
-RUN npm ci --no-audit --no-fund && npm run build -w @strangertalk/web
+# Without scripts, a poisoned package cannot run anything here just by being installed.
+RUN npm ci --ignore-scripts --no-audit --no-fund && npm run build -w @strangertalk/web
 
-FROM golang:1.27-alpine AS server
+FROM golang:1.27.5-alpine AS server
 WORKDIR /src
 COPY apps/server/go.mod apps/server/go.sum ./
 RUN go mod download
