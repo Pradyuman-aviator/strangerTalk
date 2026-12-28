@@ -5,7 +5,8 @@ import { Gfx, type Env, type Layer } from '../anidoodle/core.ts'
 import { type Pen, type Scene } from './scenes.ts'
 import { BIRO, type Mark, type P } from './sketch.ts'
 
-export { away, phone, plane, snapped } from './scenes.ts'
+export { face, type Animal } from './faces.ts'
+export { away, phone, plane, snapped, writing } from './scenes.ts'
 
 export type Doodle = {
   /** Pull the string tight, or let it go slack. */
@@ -30,6 +31,7 @@ export function draw(canvas: HTMLCanvasElement, scene: Scene): Doodle {
   let wantTight = 0
   let frame = 0
   let visible = true
+  let napping: ReturnType<typeof setTimeout> | undefined
 
   function resize() {
     const scale = Math.min(3, (canvas.clientWidth / W) * devicePixelRatio) || 1
@@ -91,10 +93,14 @@ export function draw(canvas: HTMLCanvasElement, scene: Scene): Doodle {
       scene.live?.(pen, since, tight)
     }
     const settled = done === marks.length && since >= (scene.live ? (scene.rests ?? Infinity) : 0)
-    if (!calm && !settled) wake()
+    if (calm || settled) return
+    const nap = since > 0 && Math.abs(tight - wantTight) < 0.01 ? (scene.nap?.(since) ?? 0) : 0
+    if (nap > 0.05) napping = setTimeout(wake, nap * 1000)
+    else wake()
   }
 
   function wake() {
+    clearTimeout(napping)
     if (!frame && visible) frame = requestAnimationFrame(paint)
   }
 
@@ -117,6 +123,7 @@ export function draw(canvas: HTMLCanvasElement, scene: Scene): Doodle {
     stop() {
       cancelAnimationFrame(frame)
       visible = false
+      clearTimeout(napping)
       sizes.disconnect()
       seen.disconnect()
     },

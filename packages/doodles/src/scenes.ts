@@ -14,6 +14,8 @@ export type Scene = {
   live?: (pen: Pen, t: number, tight: number) => void
   /** Seconds after which nothing moves any more, if it ever stops. */
   rests?: number
+  /** Seconds until something moves again, for pictures that are still most of the time. */
+  nap?: (t: number) => number
 }
 export type Pen = { g: Gfx; line: (pts: P[], w?: number, op?: number, seed?: number) => void; lift: (pts: P[]) => void }
 
@@ -197,4 +199,30 @@ export function away(): Scene {
   s.hatch(ring(0.93), 0.5, 3.8, (x, y) => x - 112 + (y - 44) * 2 < -14, 0.5)
   s.line(ring(0.07), { w: 1.6 })
   return scene
+}
+
+/** A pen scribbling a line, over and over, while someone writes. */
+export function writing(): Scene {
+  const row: P[] = Array.from({ length: 61 }, (_, i) => {
+    const a = i * 0.62
+    return [5 + i * 0.72 - Math.sin(a) * 2.6, 17 - Math.cos(a) * (3.6 + 1.5 * Math.sin(i * 0.33)) + Math.sin(i * 0.2)]
+  })
+  const body: P[] = [[0, 0], [1.6, -4.6], [8.8, -13.4], [12.2, -10.6], [5, -1.8], [0, 0]]
+  return {
+    W: 64,
+    H: 28,
+    intro: 0,
+    still: new Sketch(31),
+    live(pen, t) {
+      const k = (t / 1.9 + 0.8) % 1 // starts nearly full, which is also what a still picture shows
+      const at = Math.max(2, Math.round(Math.min(1, k / 0.82) * row.length))
+      const fade = k > 0.86 ? 1 - (k - 0.86) / 0.14 : 1
+      pen.line(row.slice(0, at), 1.7, 0.95 * fade, 1)
+      const [x, y] = row[at - 1]!
+      const nib = shift(body, x + 0.6, y)
+      pen.lift(nib)
+      pen.line(nib, 1.3, 0.95, 2)
+      pen.line([nib[1]!, nib[4]!], 1.1, 0.9, 3)
+    },
+  }
 }

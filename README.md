@@ -38,7 +38,7 @@ flowchart LR
 | `packages/e2ee` | The encryption |
 | `packages/safety` | Bad words, ages, links and personal details |
 | `packages/protocol` | Every message the browser and server may exchange |
-| `packages/doodles` | The drawings, sketched live on a canvas |
+| `packages/doodles` | The drawings and the animal faces, sketched live on a canvas |
 
 ### Matching
 
