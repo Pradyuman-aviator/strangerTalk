@@ -13,6 +13,7 @@ const (
 	scanLimit  = 20                  // people we look past in one queue before giving up
 	neverAgain = 24 * time.Hour      // two people who met are never paired again inside this
 	forgetMet  = 30 * 24 * time.Hour // after this we no longer remember that they met
+	maxPairs   = 200_000             // when a book is full, some older pair is forgotten early
 )
 
 // Ticket is one person waiting for a partner.
@@ -156,10 +157,20 @@ func (m *Matcher[T]) history(a, b *Ticket[T]) history {
 }
 
 // Met records that two people were paired.
-func (m *Matcher[T]) Met(a, b string) { m.met[pair(a, b)] = m.now() }
+func (m *Matcher[T]) Met(a, b string) { remember(m.met, pair(a, b), m.now()) }
 
 // Block keeps two people apart until the record is forgotten.
-func (m *Matcher[T]) Block(a, b string) { m.blocked[pair(a, b)] = m.now() }
+func (m *Matcher[T]) Block(a, b string) { remember(m.blocked, pair(a, b), m.now()) }
+
+func remember(book map[[2]string]time.Time, k [2]string, now time.Time) {
+	if _, ok := book[k]; !ok && len(book) >= maxPairs {
+		for old := range book {
+			delete(book, old)
+			break
+		}
+	}
+	book[k] = now
+}
 
 // Forget drops old records so memory does not grow for ever.
 func (m *Matcher[T]) Forget() {

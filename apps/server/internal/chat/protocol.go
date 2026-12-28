@@ -12,10 +12,19 @@ import (
 const (
 	maxCipher      = 8 << 10          // one encrypted message
 	maxFrame       = 64 << 10         // the biggest frame we read (a full report)
-	replayWindow   = 50               // encrypted messages kept per side, only to survive a dropped connection
+	replayWindow   = 200              // encrypted messages kept per side, only to survive a dropped connection
+	replayBytes    = 64 << 10         // and never more than this much of them
 	reconnectGrace = 30 * time.Second // how long a seat is held for someone who drops
 	reportWindow   = 30 * time.Minute // how long after a chat it can still be reported
 	maxReportItems = 20
+
+	// A small free server has 512 MB. These keep one flood from using all of it.
+	maxConns    = 2500      // people connected at once
+	maxQueued   = 256 << 10 // bytes waiting for one slow browser
+	allQueued   = 64 << 20  // bytes waiting for all browsers together
+	fairQueued  = 16 << 10  // a browser below this is never cut off for what others do
+	maxRecent   = 20_000    // ended chats that can still be reported
+	maxRemember = 100_000   // records in each of the other books
 )
 
 // Topics, Langs and Reasons are the only values a client may send. They must
@@ -52,6 +61,7 @@ type Out struct {
 	Token  string `json:"token,omitempty"`
 	Side   int    `json:"side"`
 	Pub    string `json:"pub,omitempty"`
+	Mine   string `json:"mine,omitempty"` // the key this browser asked with, so it can spot an answer to an old search
 	Topic  string `json:"topic,omitempty"`
 	Q      int    `json:"q"`
 	N      uint64 `json:"n,omitempty"`

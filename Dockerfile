@@ -17,6 +17,6 @@ RUN CGO_ENABLED=0 go build -trimpath -ldflags=-s -o /out/server ./cmd/server && 
 FROM gcr.io/distroless/static:nonroot
 COPY --from=server /out/server /server
 COPY --from=server --chown=nonroot:nonroot /out/data /data
-ENV PORT=8080
+ENV PORT=8080 GOMEMLIMIT=400MiB
 EXPOSE 8080
 ENTRYPOINT ["/server", "-ip-header", "CF-Connecting-IP", "-data", "/data"]

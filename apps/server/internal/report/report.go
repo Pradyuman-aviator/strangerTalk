@@ -12,7 +12,10 @@ import (
 	"time"
 )
 
-const keepReports = 30 * 24 * time.Hour
+const (
+	keepReports = 30 * 24 * time.Hour
+	maxFile     = 64 << 20 // Prune reads the file into memory, so it must stay small
+)
 
 // Report is one complaint. Messages holds only text proven to be real.
 type Report struct {
@@ -54,6 +57,9 @@ func (s *Store) Save(r Report) error {
 	f, err := os.OpenFile(s.path, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600)
 	if err != nil {
 		return err
+	}
+	if info, err := f.Stat(); err != nil || info.Size() > maxFile {
+		return errors.Join(err, f.Close(), errors.New("the report file is full"))
 	}
 	_, err = f.Write(append(line, '\n'))
 	return errors.Join(err, f.Close())

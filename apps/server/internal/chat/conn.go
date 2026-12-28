@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/gorilla/websocket"
@@ -18,7 +19,7 @@ const (
 	writeWait = 10 * time.Second
 	pongWait  = 25 * time.Second // a dead line is noticed within this
 	pingEvery = 10 * time.Second
-	sendQueue = 128
+	sendQueue = 512
 )
 
 // Conn is one browser tab. Its reader and writer run in their own goroutines,
@@ -29,6 +30,9 @@ type Conn struct {
 	done chan struct{}
 	once sync.Once
 	ip   string
+
+	queued atomic.Int64  // bytes in send
+	total  *atomic.Int64 // bytes in every send queue
 
 	// Guarded by the Hub's lock.
 	device string
@@ -47,7 +51,7 @@ func (h *Hub) Serve(ipHeader string) http.HandlerFunc {
 		if err != nil {
 			return // Upgrade has already answered with the error
 		}
-		c := &Conn{ws: ws, send: make(chan []byte, sendQueue), done: make(chan struct{}), ip: clientIP(r, ipHeader)}
+		c := &Conn{ws: ws, send: make(chan []byte, sendQueue), done: make(chan struct{}), ip: clientIP(r, ipHeader), total: &h.queued}
 		if !h.add(c) {
 			ws.WriteControl(websocket.CloseMessage, websocket.FormatCloseMessage(websocket.CloseTryAgainLater, "busy"), time.Now().Add(writeWait))
 			ws.Close()
@@ -62,6 +66,7 @@ func (c *Conn) read(h *Hub) {
 	defer func() {
 		h.remove(c)
 		c.close()
+		c.drain()
 	}()
 	c.ws.SetReadLimit(maxFrame)
 	c.ws.SetReadDeadline(time.Now().Add(pongWait))
@@ -101,6 +106,7 @@ func (c *Conn) write() {
 	for {
 		select {
 		case b := <-c.send:
+			c.count(-len(b))
 			c.ws.SetWriteDeadline(time.Now().Add(writeWait))
 			if c.ws.WriteMessage(websocket.TextMessage, b) != nil {
 				return
@@ -119,10 +125,35 @@ func (c *Conn) write() {
 // push queues a message without ever blocking the Hub. A browser too slow to
 // drain its queue is cut off; it reconnects and is replayed what it missed.
 func (c *Conn) push(o Out) {
-	select {
-	case c.send <- encode(o):
-	default:
+	b := encode(o)
+	mine, all := c.count(len(b))
+	if mine > maxQueued || all > allQueued && mine > fairQueued {
+		c.count(-len(b))
 		c.close()
+		return
+	}
+	select {
+	case c.send <- b:
+	default:
+		c.count(-len(b))
+		c.close()
+	}
+}
+
+func (c *Conn) count(n int) (mine, all int64) {
+	return c.queued.Add(int64(n)), c.total.Add(int64(n))
+}
+
+// drain gives back the space of messages that will never be sent. It runs after
+// the Hub has forgotten c, so nothing new can be queued.
+func (c *Conn) drain() {
+	for {
+		select {
+		case b := <-c.send:
+			c.count(-len(b))
+		default:
+			return
+		}
 	}
 }
 

@@ -8,6 +8,7 @@ import (
 	mathrand "math/rand/v2"
 	"slices"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/Pradyuman-aviator/strangerTalk/apps/server/internal/franking"
@@ -37,6 +38,8 @@ type Hub struct {
 	now      func() time.Time
 	grace    time.Duration
 	maxPerIP int
+	maxConns int
+	queued   atomic.Int64 // bytes waiting in every send queue
 }
 
 type ban struct {
@@ -59,6 +62,9 @@ type seat struct {
 	conn   *Conn  // nil while they are away
 	last   uint64 // number of the last message accepted from this seat
 	sent   []Out  // their latest messages, still encrypted, for replay
+	size   int    // bytes in sent
+	told   bool   // they have reported the other person
+	proven int    // how many messages in that report were real
 	timer  *time.Timer
 }
 
@@ -95,6 +101,7 @@ func NewHub(o Options) *Hub {
 		now:      o.Now,
 		grace:    o.Grace,
 		maxPerIP: o.MaxPerIP,
+		maxConns: max(maxConns, o.MaxPerIP),
 	}
 }
 
@@ -147,7 +154,7 @@ func (h *Hub) Online() int {
 func (h *Hub) add(c *Conn) bool {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	if h.perIP[c.ip] >= h.maxPerIP {
+	if h.perIP[c.ip] >= h.maxPerIP || len(h.conns) >= h.maxConns {
 		return false
 	}
 	h.perIP[c.ip]++
@@ -227,12 +234,15 @@ func (h *Hub) handle(c *Conn, m *In) {
 }
 
 func (h *Hub) find(c *Conn, m *In) {
-	if c.room != nil || !slices.Contains(Topics, m.Topic) || !slices.Contains(Langs, m.Lang) || len(m.Pub) < 40 || len(m.Pub) > 200 {
+	if !slices.Contains(Topics, m.Topic) || !slices.Contains(Langs, m.Lang) || len(m.Pub) < 40 || len(m.Pub) > 200 {
 		return
 	}
 	if b, ok := h.bans[c.device]; ok && h.now().Before(b.until) {
 		c.push(Out{Type: "banned", Why: b.why, Until: b.until.UnixMilli()})
 		return
+	}
+	if c.room != nil { // matched while they were asking for something else
+		h.end(c.room, "you", "left", c.side)
 	}
 	h.stopWaiting(c)
 	h.seek(c, &match.Ticket[*Conn]{Device: c.device, Topic: m.Topic, Lang: m.Lang, Pub: m.Pub, Any: m.Topic == match.Anything, Owner: c})
@@ -256,7 +266,7 @@ func (h *Hub) seek(c *Conn, t *match.Ticket[*Conn]) {
 	}
 	h.rooms[r.id] = r
 	for i, s := range r.sides {
-		s.conn.push(Out{Type: "matched", Room: r.id, Token: s.token, Side: i, Pub: r.sides[1-i].pub, Topic: r.topic, Q: q})
+		s.conn.push(Out{Type: "matched", Room: r.id, Token: s.token, Side: i, Pub: r.sides[1-i].pub, Mine: s.pub, Topic: r.topic, Q: q})
 	}
 }
 
@@ -284,10 +294,7 @@ func (h *Hub) inRoom(c *Conn, m *In) {
 		me.last = m.N
 		ts := h.now().UnixMilli()
 		out := Out{Type: "msg", N: m.N, CT: m.CT, Commit: m.Commit, TS: ts, Stamp: h.stamper.Stamp(r.id, c.side, m.N, ts, m.Commit)}
-		me.sent = append(me.sent, out)
-		if len(me.sent) > replayWindow {
-			me.sent = append([]Out(nil), me.sent[len(me.sent)-replayWindow:]...)
-		}
+		me.keep(out)
 		r.tell(1-c.side, out)
 		c.push(Out{Type: "ack", N: m.N})
 	case "typing":
@@ -307,7 +314,7 @@ func (h *Hub) flag(c *Conn, r *Room, kind string) {
 	now := h.now()
 	switch kind {
 	case "minor": // this person said they are under 18
-		h.bans[c.device] = ban{now.Add(30 * 24 * time.Hour), "age"}
+		put(h.bans, c.device, ban{now.Add(30 * 24 * time.Hour), "age"}, maxRemember)
 		h.end(r, "age", "safety", c.side)
 	case "peer-minor": // the other person did, and their browser did not stop them
 		h.end(r, "safety", "safety")
@@ -316,8 +323,8 @@ func (h *Hub) flag(c *Conn, r *Room, kind string) {
 		if at, ok := h.rude[c.device]; ok && now.Sub(at) < 24*time.Hour {
 			length = 24 * time.Hour
 		}
-		h.rude[c.device] = now
-		h.bans[c.device] = ban{now.Add(length), "cuss"}
+		put(h.rude, c.device, now, maxRemember)
+		put(h.bans, c.device, ban{now.Add(length), "cuss"}, maxRemember)
 		h.end(r, "cuss", "safety", c.side)
 	}
 }
@@ -349,6 +356,10 @@ func (h *Hub) resume(c *Conn, m *In) {
 			state = "away"
 		}
 		c.push(Out{Type: "resumed", Got: s.last, State: state})
+		if peer.last > m.Have && (len(peer.sent) == 0 || peer.sent[0].N > m.Have+1) {
+			h.end(r, "dropped", "dropped") // too much was missed: better to stop than to hide a hole
+			return
+		}
 		for _, out := range peer.sent {
 			if out.N > m.Have {
 				c.push(out)
@@ -368,7 +379,7 @@ func (h *Hub) end(r *Room, whySide, whyOther string, side ...int) {
 	}
 	delete(h.rooms, r.id)
 	r.ended = h.now()
-	h.recent[r.id] = r
+	put(h.recent, r.id, r, maxRecent)
 	for i, s := range r.sides {
 		if s.timer != nil {
 			s.timer.Stop()
@@ -385,8 +396,31 @@ func (h *Hub) end(r *Room, whySide, whyOther string, side ...int) {
 			s.conn.push(out)
 			s.conn.room = nil
 		}
-		s.conn, s.sent = nil, nil
+		s.conn, s.sent, s.size = nil, nil, 0
 	}
+}
+
+// keep remembers a message for replay, dropping the oldest when there are too many.
+func (s *seat) keep(o Out) {
+	s.sent = append(s.sent, o)
+	s.size += len(o.CT)
+	for len(s.sent) > replayWindow || s.size > replayBytes {
+		s.size -= len(s.sent[0].CT)
+		s.sent[0] = Out{} // let go of the text now, not when the slice next grows
+		s.sent = s.sent[1:]
+	}
+}
+
+// put stores a record. A full book loses some other record, so that a flood of
+// made-up devices costs a little memory of the past instead of the whole server.
+func put[V any](book map[string]V, k string, v V, limit int) {
+	if _, ok := book[k]; !ok && len(book) >= limit {
+		for old := range book {
+			delete(book, old)
+			break
+		}
+	}
+	book[k] = v
 }
 
 func (r *Room) tell(side int, o Out) {
@@ -410,8 +444,17 @@ func (h *Hub) report(c *Conn, m *In) {
 			}
 		}
 	}
-	h.mu.Unlock()
 	if side < 0 || len(m.Items) > maxReportItems {
+		h.mu.Unlock()
+		c.push(Out{Type: "reported", Why: "failed"}) // the chat is too old, or the server has restarted
+		return
+	}
+	again := r.sides[1-side].told // the browser asks twice when the answer got lost
+	r.sides[1-side].told = true
+	proven := r.sides[1-side].proven
+	h.mu.Unlock()
+	if again {
+		c.push(Out{Type: "reported", Count: proven})
 		return
 	}
 
@@ -428,13 +471,14 @@ func (h *Hub) report(c *Conn, m *In) {
 	}
 
 	h.mu.Lock()
+	r.sides[1-side].proven = len(proof)
 	if len(proof) > 0 {
 		if h.reports[accused] == nil {
-			h.reports[accused] = map[string]time.Time{}
+			put(h.reports, accused, map[string]time.Time{}, maxRemember)
 		}
 		h.reports[accused][c.device] = h.now()
 		if len(h.reports[accused]) >= 3 { // three different people in a day
-			h.bans[accused] = ban{h.now().Add(24 * time.Hour), "reports"}
+			put(h.bans, accused, ban{h.now().Add(24 * time.Hour), "reports"}, maxRemember)
 		}
 	}
 	h.match.Block(c.device, accused)
@@ -445,6 +489,9 @@ func (h *Hub) report(c *Conn, m *In) {
 		err := h.store.Save(report.Report{At: h.now(), Reason: reason, Reporter: c.device, Accused: accused, Rejected: len(m.Items) - len(proof), Messages: proof})
 		if err != nil {
 			log.Printf("could not save a report: %v", err)
+			h.mu.Lock()
+			r.sides[1-side].told = false // let them try again
+			h.mu.Unlock()
 			c.push(Out{Type: "reported", Why: "failed"})
 			return
 		}
