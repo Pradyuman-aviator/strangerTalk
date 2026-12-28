@@ -1,0 +1,127 @@
+// Package site serves the web app.
+package site
+
+import (
+	"bytes"
+	"compress/gzip"
+	"crypto/sha256"
+	"embed"
+	"encoding/hex"
+	"io/fs"
+	"mime"
+	"net/http"
+	"os"
+	"path"
+	"strings"
+)
+
+// site serves the page from memory: files are read, compressed and hashed once
+// at startup, so a request is one map lookup. A folder is reread every time.
+type site struct {
+	files fs.FS
+	dev   bool
+	ready map[string]*asset
+}
+
+type asset struct {
+	body, zipped []byte
+	kind, etag   string
+}
+
+// The build copies apps/web/dist here before compiling.
+//
+//go:embed all:dist
+var built embed.FS
+
+// New serves the files built into the program, or a folder when one is given.
+func New(folder string) (http.Handler, error) {
+	if folder != "" {
+		return &site{files: os.DirFS(folder), dev: true}, nil
+	}
+	files, err := fs.Sub(built, "dist")
+	if err != nil {
+		return nil, err
+	}
+	ready, err := load(files)
+	return &site{files: files, ready: ready}, err
+}
+
+func load(files fs.FS) (map[string]*asset, error) {
+	out := map[string]*asset{}
+	err := fs.WalkDir(files, ".", func(name string, d fs.DirEntry, err error) error {
+		if err != nil || d.IsDir() || d.Name() == ".gitkeep" {
+			return err
+		}
+		body, err := fs.ReadFile(files, name)
+		if err != nil {
+			return err
+		}
+		sum := sha256.Sum256(body)
+		a := &asset{body: body, kind: kindOf(name), etag: `"` + hex.EncodeToString(sum[:8]) + `"`}
+		if path.Ext(name) != ".woff2" { // fonts are already compressed
+			var buf bytes.Buffer
+			z, _ := gzip.NewWriterLevel(&buf, gzip.BestCompression)
+			z.Write(body)
+			z.Close()
+			a.zipped = buf.Bytes()
+		}
+		out["/"+name] = a
+		return nil
+	})
+	out["/"] = out["/index.html"]
+	return out, err
+}
+
+// kindOf is spelled out because Windows can have wrong types in its registry.
+func kindOf(name string) string {
+	switch path.Ext(name) {
+	case ".html":
+		return "text/html; charset=utf-8"
+	case ".css":
+		return "text/css; charset=utf-8"
+	case ".js":
+		return "text/javascript; charset=utf-8"
+	case ".svg":
+		return "image/svg+xml"
+	case ".woff2":
+		return "font/woff2"
+	}
+	return mime.TypeByExtension(path.Ext(name))
+}
+
+func (s *site) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	ready := s.ready
+	if s.dev {
+		if fresh, err := load(s.files); err == nil {
+			ready = fresh
+		}
+	}
+	a := ready[r.URL.Path]
+	if a == nil {
+		http.NotFound(w, r)
+		return
+	}
+	h := w.Header()
+	h.Set("Content-Type", a.kind)
+	h.Set("ETag", a.etag)
+	h.Set("Vary", "Accept-Encoding")
+	h.Set("X-Content-Type-Options", "nosniff")
+	h.Set("Referrer-Policy", "no-referrer")
+	// Only our own files may run: injected script is the main way to break encryption in a browser.
+	h.Set("Content-Security-Policy", "default-src 'self'; img-src 'self' data:; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'")
+	if strings.HasSuffix(r.URL.Path, ".woff2") {
+		h.Set("Cache-Control", "public, max-age=31536000, immutable")
+	} else {
+		h.Set("Cache-Control", "no-cache") // always ask, usually answered with a tiny 304
+	}
+	if r.Header.Get("If-None-Match") == a.etag {
+		w.WriteHeader(http.StatusNotModified)
+		return
+	}
+	if a.zipped != nil && strings.Contains(r.Header.Get("Accept-Encoding"), "gzip") {
+		h.Set("Content-Encoding", "gzip")
+		w.Write(a.zipped)
+		return
+	}
+	w.Write(a.body)
+}
