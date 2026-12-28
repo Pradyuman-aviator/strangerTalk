@@ -14,6 +14,7 @@
     "typecheck": "tsc"
   },
   "dependencies": {
+    "@strangertalk/doodles": "*",
     "@strangertalk/e2ee": "*",
     "@strangertalk/protocol": "*",
     "@strangertalk/safety": "*"
