@@ -10,6 +10,13 @@
     "apps/*",
     "packages/*"
   ],
+  "scripts": {
+    "dev": "turbo run dev --filter=@strangertalk/server",
+    "build": "turbo run build",
+    "test": "turbo run test",
+    "typecheck": "turbo run typecheck",
+    "check": "turbo run build typecheck test"
+  },
   "devDependencies": {
     "@types/node": "26.6.12",
     "esbuild": "0.28.2",
