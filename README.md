@@ -60,6 +60,8 @@ The server cannot read messages, so how can it trust a report? Every message car
 
 The word filter is an Aho-Corasick automaton: one pass over the message, however long the word list is. It runs in the browser before encryption, and again on the other side. A message that says its writer is under 18 ends the chat.
 
+Smaller signs, such as school tomorrow, homework or a parent taking the phone, add up to a score. A high score only asks for the birth date again. Signs of college or a job lower it. The points were chosen by hand, not learned from chats, because nobody can read the chats.
+
 ### Load
 
 On a laptop (i5-13450HX), with the fake people running in the same program and no real network: 2,000 people, 1,000 chats, 16,000 messages in 8 seconds. None were lost, and 99% arrived in about a millisecond.
@@ -68,7 +70,7 @@ On a laptop (i5-13450HX), with the fake people running in the same program and n
 
 - **The four-picture safety code is short.** It catches a mix-up, but a dishonest server with enough computing power could fake it. You are also trusting the page the server sends you.
 - **The checks run in the browser.** Someone who edits the page can skip the word filter on their side. The other side still checks what arrives.
-- **Age checks are not proof.** People can lie about their birthday, and the filter only catches ages that are written out.
+- **Age checks are not proof.** People can lie about their birthday, and the school-talk score is a guess that can miss a teenager or question an adult.
 - **Clearing the browser's storage clears a ban.** That is the price of having no accounts.
 - **It runs as one server.** Rooms and bans are in memory, so a restart ends every chat. More than one copy would need shared state.
 
