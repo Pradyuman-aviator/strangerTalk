@@ -3,14 +3,15 @@
 import { away, draw, face, phone, plane, snapped, writing, type Doodle } from '@strangertalk/doodles'
 import { langs, reasons, topics, type EndReason } from '@strangertalk/protocol'
 import { Client, type Match } from './client.ts'
-import { ChillMode, type Change } from './chill.ts'
+import { Agreement, type Change } from './agree.ts'
 import { emojiPanel } from './emoji.ts'
 import { Guard, isAdult } from './guard.ts'
 import { icon, isIcon, loop, svg } from './icons.ts'
 import { someone, type Someone } from './names.ts'
+import { jpegUrl, shrink, type Photo } from './photos.ts'
 import { questionFor } from './questions.ts'
 import { deviceId, load, save } from './store.ts'
-import { Thread, type Line } from './thread.ts'
+import { Picture, Thread, type Line } from './thread.ts'
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T
 const TOPIC: Record<string, string> = { cp: 'CP and DSA', opensource: 'Open source', music: 'Music', movies: 'Movies and shows', gaming: 'Gaming', college: 'College', life: 'Life', anything: 'Anything' }
@@ -58,8 +59,19 @@ const client = new Client(`${location.protocol === 'https:' ? 'wss' : 'ws'}://${
       const line = thread.find(p.to.n, !p.to.mine)
       if (line) thread.react(line, 'yours', p.react)
     } else if ('pick' in p) question?.theirs(p.round, p.pick)
-    else if ('chill' in p) chilled(chill.hear(p.chill))
-    else if (p.swap > (question?.round ?? 0)) ask(p.swap)
+    else if ('chill' in p) agreed('chill', deals.chill.hear(p.chill))
+    else if ('photos' in p) agreed('photos', deals.photos.hear(p.photos))
+    else if ('photo' in p) {
+      setTyping(false)
+      const picture = new Picture(p.photo.w, p.photo.h, view)
+      thread.message('Photo', false, n, p.re && thread.find(p.re.n, !p.re.mine), picture)
+      if (document.hidden) document.title = 'New photo | Doodle Stranger'
+    } else if (p.swap > (question?.round ?? 0)) ask(p.swap)
+  },
+  picture(n, data) {
+    const picture = thread.find(n, false)?.picture
+    if (data) picture?.show(data, true)
+    else picture?.lost()
   },
   delivered(n) {
     for (const [k, el] of unsent) {
@@ -176,8 +188,12 @@ let began = 0
 function startChat(m: Match) {
   clearTimeout(widen)
   guard = new Guard()
-  chill = new ChillMode((want) => void client.say({ chill: want }).catch(() => {}))
-  chilled(null)
+  deals = {
+    chill: new Agreement((want) => void client.say({ chill: want }).catch(() => {})),
+    photos: new Agreement((want) => void client.say({ photos: want }).catch(() => {})),
+  }
+  for (const what of ['chill', 'photos'] as const) agreed(what, null)
+  closePhoto()
   question = null
   unsent.clear()
   live = true
@@ -239,7 +255,7 @@ function portrait(who: Someone, says: string): HTMLElement {
 
 function showStatus() {
   const away = !lineUp || peerAway
-  $('status').textContent = !live ? 'gone' : !lineUp ? 'You are offline, reconnecting' : peerAway ? 'lost connection, waiting for them' : typing ? 'writing' : chill.on ? 'chill mode' : 'here now'
+  $('status').textContent = !live ? 'gone' : !lineUp ? 'You are offline, reconnecting' : peerAway ? 'lost connection, waiting for them' : typing ? 'writing' : deals.chill.on ? 'chill mode' : 'here now'
   $('status').dataset.is = !live || away ? 'away' : 'here'
   $('chat').classList.toggle('gone', !live)
 }
@@ -362,7 +378,9 @@ function endChat(why: EndReason, until?: number) {
   setTyping(false)
   hint('')
   thread.stop()
-  offer?.remove()
+  for (const card of Object.values(offers)) card?.remove()
+  closePhoto()
+  $<HTMLDialogElement>('photos-ask').close()
   replyTo(null)
   showPanel(false)
   $('composer').hidden = true
@@ -379,43 +397,142 @@ function endChat(why: EndReason, until?: number) {
   if (document.hidden) document.title = 'Chat ended | Doodle Stranger'
 }
 
-// ---- chill mode ----
+// ---- chill mode and photos, which both people must want ----
 
-let chill = new ChillMode(() => {})
-let offer: HTMLElement | null = null
+type Deal = 'chill' | 'photos'
+let deals: Record<Deal, Agreement> = { chill: new Agreement(() => {}), photos: new Agreement(() => {}) }
+const offers: Partial<Record<Deal, HTMLElement>> = {}
+const SAYS = {
+  chill: {
+    label: ['Chill mode', 'Stop asking for chill mode', 'Turn chill mode off'],
+    name: 'chill mode',
+    on: 'Chill mode is on: bad words show without stars. Either of you can turn it off.',
+    off: 'Chill mode is off. Bad words turn into stars again.',
+    offer: 'bad words without stars. OK with you?',
+  },
+  photos: {
+    label: ['Photos', 'Stop asking for photos', 'Send a photo'],
+    name: 'photos',
+    on: 'Photos are on. Theirs stay blurred until you tap them. Either of you can turn photos off.',
+    off: 'Photos are off.',
+    offer: 'you can both send them, and save what you get. Nude pictures are not allowed. OK with you?',
+  },
+} as const
 
-function chilled(what: Change) {
-  guard.chill = chill.on
-  const b = $('chill')
-  b.setAttribute('aria-pressed', String(chill.on))
-  b.dataset.asked = String(chill.mine && !chill.on)
-  b.setAttribute('aria-label', chill.on ? 'Turn chill mode off' : chill.mine ? 'Stop asking for chill mode' : 'Chill mode')
-  if (what !== 'offered') offer?.remove()
-  if (what === 'asked') tell(`Asked ${them.name} for chill mode.`)
-  if (what === 'refused') tell(`${them.name} does not want chill mode.`)
-  if (what === 'on') tell('Chill mode is on: bad words show without stars. Either of you can turn it off.')
-  if (what === 'off') tell('Chill mode is off. Bad words turn into stars again.')
-  if (what === 'offered') {
-    offer = document.createElement('section')
+function agreed(what: Deal, change: Change) {
+  const deal = deals[what]
+  const says = SAYS[what]
+  if (what === 'chill') guard.chill = deal.on
+  else {
+    client.allowPhotos(deal.on)
+    if (!deal.on) closePhoto()
+  }
+  const b = $(what)
+  b.setAttribute('aria-pressed', String(deal.on))
+  b.dataset.asked = String(deal.mine && !deal.on)
+  b.setAttribute('aria-label', says.label[deal.on ? 2 : deal.mine ? 1 : 0])
+  if (change !== 'offered') offers[what]?.remove()
+  if (change === 'asked') tell(`Asked ${them.name} for ${says.name}.`)
+  if (change === 'refused') tell(`${them.name} does not want ${says.name}.`)
+  if (change === 'on' || change === 'off') tell(says[change])
+  if (change === 'offered') {
+    const offer = document.createElement('section')
+    offers[what] = offer
     offer.className = 'offer'
     const answer = (yes: boolean, className: string, textContent: string) => {
       const b = Object.assign(document.createElement('button'), { type: 'button', className, textContent })
       b.onclick = () => {
         if (!live) return
-        offer?.remove()
-        chilled(chill.want(yes))
+        offer.remove()
+        agreed(what, deal.want(yes))
         if (matchMedia('(pointer: fine)').matches) box.focus()
       }
       return b
     }
     offer.append(
-      Object.assign(document.createElement('p'), { textContent: `${them.name} wants chill mode: bad words without stars. OK with you?` }),
+      Object.assign(document.createElement('p'), { textContent: `${them.name} wants ${says.name}: ${says.offer}` }),
       answer(false, 'plain', 'No'),
       answer(true, 'primary', 'Yes, fine'),
     )
     thread.add(offer)
   }
   showStatus()
+}
+
+// ---- sending a photo ----
+
+let picked: Photo | null = null
+let choosing = 0 // tells the newest choice from one that is still being made smaller
+
+function choosePhoto() {
+  offerPhoto(null, 'It is made smaller first, and the place and time inside it are removed.')
+  $<HTMLDialogElement>('photo').showModal()
+  $('photo-file').click()
+}
+
+function closePhoto() {
+  choosing++
+  $<HTMLDialogElement>('photo').close()
+  offerPhoto(null, '')
+}
+
+function offerPhoto(photo: Photo | null, note: string) {
+  picked = photo
+  const frame = $('photo-preview')
+  frame.replaceChildren()
+  if (photo) frame.append(Object.assign(new Image(), { alt: 'The photo you chose', src: jpegUrl(photo.data) }))
+  frame.hidden = !photo
+  $('photo-note').textContent = note
+  $('photo-note').hidden = !note
+  $('photo-send').hidden = !photo
+  $('photo-pick').textContent = photo ? 'Choose another' : 'Choose a photo'
+}
+
+async function chosePhoto() {
+  const input = $<HTMLInputElement>('photo-file')
+  const file = input.files?.[0]
+  input.value = '' // so that the same one can be chosen again
+  if (!file) return
+  const mine = ++choosing
+  offerPhoto(null, 'Making it smaller')
+  const photo = await shrink(file).catch(() => null)
+  if (mine !== choosing) return
+  offerPhoto(photo, photo ? '' : 'This photo cannot be opened here. Try another one, or a screenshot of it.')
+  if (photo) $('photo-send').focus()
+}
+
+async function sendPhoto() {
+  const photo = picked
+  const deal = deals.photos
+  closePhoto()
+  if (!photo || !live || !deal.on) return
+  const re = replying?.n ? replying : undefined
+  const picture = new Picture(photo.w, photo.h, view)
+  let line: Line | null = null
+  hint('')
+  try {
+    await client.photo(photo, re && { n: re.n, mine: re.mine }, (n) => {
+      line = thread.message('Photo', true, n, re, picture)
+      line.el.classList.add('unsent')
+      picture.show(photo.data, false)
+      if (replying === re) replyTo(null)
+    })
+    line!.el.classList.remove('unsent')
+  } catch (e) {
+    if (line) picture.lost()
+    if (!live || deal !== deals.photos) return
+    const why = (e as Error).message
+    if (why === 'busy') hint('Too much data was used today, so photos are paused for now. Words still work.')
+    else if (why === 'wait') hint('That was a lot of photos. Wait a few seconds before the next one.')
+    else if (why === 'not now') hint('One photo at a time. The last one is still on its way.')
+  }
+}
+
+function view(src: string) {
+  const viewer = $<HTMLDialogElement>('viewer')
+  viewer.querySelector('img')?.remove()
+  viewer.prepend(Object.assign(new Image(), { alt: '', src }))
+  viewer.showModal()
 }
 
 // ---- the opening question ----
@@ -638,13 +755,29 @@ $('emoji').onclick = (e) => {
   if (on && matchMedia('(pointer: coarse)').matches) box.blur() // the panel takes the keyboard's place
 }
 // Tapping these must not take the focus from the box, or a phone would fold its keyboard after every message.
-for (const id of ['send', 'chill', 'reply-off']) $(id).onmousedown = (e) => e.preventDefault()
-$('chill').onclick = async () => {
-  if (!live) return
-  if (chill.mine) return chilled(chill.want(false))
-  // They have asked already, so this is a yes and needs no more questions.
-  if ((chill.theirs || (await open('chill-ask'))) && live) chilled(chill.want(true))
+for (const id of ['send', 'chill', 'photos', 'reply-off']) $(id).onmousedown = (e) => e.preventDefault()
+for (const what of ['chill', 'photos'] as const) {
+  $(what).onclick = async () => {
+    if (!live) return
+    const deal = deals[what]
+    if (what === 'photos' && deal.on) return choosePhoto()
+    if (deal.mine) return agreed(what, deal.want(false))
+    // They have asked already, so this is a yes and needs no more questions.
+    if ((deal.theirs || (await open(`${what}-ask`))) && live && deal === deals[what]) agreed(what, deal.want(true))
+  }
 }
+$('photo-pick').onclick = () => $<HTMLInputElement>('photo-file').click()
+$('photo-file').onchange = () => void chosePhoto()
+$('photos-off').onclick = () => {
+  closePhoto()
+  if (live) agreed('photos', deals.photos.want(false))
+}
+$('photo').querySelector('form')!.onsubmit = (e) => {
+  e.preventDefault()
+  void sendPhoto()
+}
+$('viewer').onclick = () => $<HTMLDialogElement>('viewer').close()
+$('viewer').onclose = () => $('viewer').querySelector('img')?.remove()
 $('send').onanimationend = () => $('send').classList.remove('flown')
 $('reply-off').onclick = () => replyTo(null)
 $('composer').onkeydown = (e) => {

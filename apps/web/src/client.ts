@@ -5,11 +5,14 @@
 // after a reconnect, as the same encrypted bytes, and the server drops repeats.
 import { newKeys, openSession, type Sealed, type Session } from '@strangertalk/e2ee'
 import type { EndReason, FromServer, ReportItem, ToServer } from '@strangertalk/protocol'
+import { hashOf, Incoming, MAX_BYTES, toBase64, type About, type Photo } from './photos.ts'
 
 /** Points at an earlier message: its number, and whether the one who points wrote it. */
 export type Ref = { n: number; mine: boolean }
 /** What travels inside an encrypted message. A reply carries only a Ref, so nobody can put words in a quote. */
-export type Payload = { text: string; re?: Ref } | { react: number; to: Ref } | { pick: number; round: number } | { swap: number } | { chill: boolean }
+export type Payload = { text: string; re?: Ref } | { react: number; to: Ref } | { pick: number; round: number } | { swap: number } | { chill: boolean } | { photos: boolean } | { photo: About; re?: Ref }
+/** The pieces of a photo, and the word that they arrived. The screen never sees these. */
+type Piece = { part: number; of: number; data: string } | { got: number; of: number }
 export type Match = { topic: string; q: number; side: 0 | 1; code: string }
 
 export type Events = {
@@ -18,6 +21,8 @@ export type Events = {
   matched(m: Match): void
   /** `n` is the number of the message it came in. */
   payload(p: Payload, n: number): void
+  /** The photo announced in message `n` is here, or never will be. */
+  picture(n: number, data: Uint8Array<ArrayBuffer> | null): void
   /** The server has every message up to this number. */
   delivered(n: number): void
   typing(): void
@@ -37,6 +42,9 @@ type Room = {
   have: number
   evidence: ReportItem[]
   live: boolean
+  asking: { yes(): void; no(why: Error): void } | null // waiting to hear whether a photo may be sent
+  going: { n: number; got: number; wake(): void } | null // the photo on its way out
+  coming: Incoming | null
   /** Leaving, blocking or a safety stop, kept until the server confirms that the chat is over. */
   finish: ToServer | null
 }
@@ -45,6 +53,9 @@ type Search = { topic: string; lang: string; any: boolean; keys: Awaited<ReturnT
 const RETRY = [300, 700, 1500, 3000, 5000]
 const GIVE_UP = 40_000 // the server holds a seat for 30 s after it notices
 const ACK_WAIT = 8_000
+const PIECE = 4350 // bytes of a photo in one message, which is as many as the server allows
+const AHEAD = 4 // pieces sent before hearing that they arrived, so that the server never holds a whole photo
+const PATIENCE = 60_000 // for the next piece to arrive: longer than the server holds a seat
 const PROBE_EVERY = 20_000 // a browser cannot see that a line died unless it asks
 
 export class Client {
@@ -59,6 +70,7 @@ export class Client {
   #ackTimer: ReturnType<typeof setTimeout> | undefined
   #probe: ReturnType<typeof setInterval>
   #probeTimer: ReturnType<typeof setTimeout> | undefined
+  #photos = false
   #report: ToServer | null = null // kept until the server answers
   #downSince = 0
   #search: Search | null = null
@@ -93,8 +105,72 @@ export class Client {
     this.#send({ type: 'cancel' })
   }
 
+  /** Both people want photos, or one no longer does. Without this, theirs are thrown away unseen. */
+  allowPhotos(yes: boolean): void {
+    this.#photos = yes
+    const room = this.#room
+    if (yes || !room) return
+    this.#dropPhotos(room)
+  }
+
+  /**
+   * Sends a photo in pieces. `placed` hears the number of the message that announces it,
+   * and the promise settles when all of it has reached the other person.
+   */
+  async photo(p: Photo, re: Ref | undefined, placed: (n: number) => void): Promise<void> {
+    const room = this.#room
+    if (!room?.live || !this.#photos || room.asking || room.going) throw new Error('not now')
+    if (p.data.length > MAX_BYTES) throw new Error('too big')
+    await new Promise<void>((yes, no) => {
+      room.asking = { yes, no }
+      this.#send({ type: 'photo' })
+    })
+    const going = (room.going = { n: 0, got: 0, wake: () => {} })
+    const still = () => {
+      if (room.going !== going) throw new Error('stopped')
+    }
+    try {
+      const hash = await hashOf(p.data)
+      still()
+      going.n = await this.say({ photo: { size: p.data.length, hash, w: p.w, h: p.h }, ...(re && { re }) })
+      placed(going.n)
+      const pieces = Math.ceil(p.data.length / PIECE)
+      const arrived = async (count: number) => {
+        while (going.got < count) {
+          still() // or a stop that came during the last send would go unheard
+          const before = going.got
+          let late: ReturnType<typeof setTimeout> | undefined
+          await new Promise<void>((next) => {
+            going.wake = next
+            late = setTimeout(next, PATIENCE)
+          })
+          clearTimeout(late)
+          still()
+          if (going.got === before) throw new Error('it is not arriving')
+        }
+      }
+      for (let part = 0; part < pieces; part++) {
+        await arrived(part - AHEAD + 1)
+        still()
+        await this.say({ part, of: going.n, data: toBase64(p.data.subarray(part * PIECE, (part + 1) * PIECE)) })
+      }
+      await arrived(pieces)
+    } finally {
+      if (room.going === going) room.going = null
+    }
+  }
+
+  #dropPhotos(room: Room) {
+    room.asking?.no(new Error('stopped'))
+    room.asking = null
+    const { going, coming } = room
+    room.going = room.coming = null
+    going?.wake()
+    if (coming) this.#on.picture(coming.n, null)
+  }
+
   /** Encrypts and sends. Resolves to the message's number, for matching with delivered(). */
-  say(p: Payload): Promise<number> {
+  say(p: Payload | Piece): Promise<number> {
     const room = this.#room
     const job = this.#outgoing.then(async () => {
       if (!room?.live) throw new Error('the chat is over')
@@ -278,6 +354,11 @@ export class Client {
         return
       case 'typing':
         return this.#on.typing()
+      case 'photo': {
+        const { asking } = room
+        room.asking = null
+        return m.why ? asking?.no(new Error(m.why)) : asking?.yes()
+      }
       case 'peer':
         return this.#on.peer(m.state === 'back' ? 'here' : 'away')
       case 'resumed':
@@ -285,6 +366,7 @@ export class Client {
         if (m.got) this.#on.delivered(m.got)
         if (room.finish) return this.#finish(room.finish)
         for (const s of room.outbox) this.#sendSealed(s)
+        if (room.asking) this.#send({ type: 'photo' })
         this.#on.line(true)
         return this.#on.peer(m.state)
     }
@@ -296,8 +378,9 @@ export class Client {
     if (search.keys.pub !== m.mine) return // an answer to an older search, which the newer one has already ended
     this.#search = null
     const session = openSession({ ...search.keys, peerPub: m.pub, room: m.room, side: m.side })
-    const room: Room = { id: m.room, token: m.token, session, outbox: [], have: 0, evidence: [], live: true, finish: null }
+    const room: Room = { id: m.room, token: m.token, session, outbox: [], have: 0, evidence: [], live: true, asking: null, going: null, coming: null, finish: null }
     this.#room = room
+    this.#photos = false
     session.then(
       (s) => room.live && this.#on.matched({ topic: m.topic, q: m.q, side: m.side, code: s.code }),
       () => this.leave(), // their key was not a key
@@ -309,8 +392,14 @@ export class Client {
       const { text, key } = await (await room.session).open(m)
       const payload = parse(text)
       if (!payload) return // never shown, so nothing to report
-      // Only words are evidence. Otherwise twenty quick reactions would push a nasty message out.
-      if ('text' in payload) {
+      if ('part' in payload || 'got' in payload) return await this.#piece(room, payload)
+      if ('photo' in payload) {
+        if (!room.live || !this.#photos || room !== this.#room) return
+        if (room.coming) this.#on.picture(room.coming.n, null)
+        room.coming = new Incoming(m.n, payload.photo)
+      }
+      // Only words and photos are evidence. Otherwise twenty quick reactions would push a nasty message out.
+      if ('text' in payload || 'photo' in payload) {
         room.evidence.push({ n: m.n, ts: m.ts, text, key, commit: m.commit, stamp: m.stamp })
         if (room.evidence.length > 20) room.evidence.shift()
       }
@@ -320,8 +409,30 @@ export class Client {
     }
   }
 
+  async #piece(room: Room, p: Piece) {
+    if ('got' in p) {
+      const { going } = room
+      if (!going || p.of !== going.n || p.got <= going.got) return
+      going.got = p.got
+      return going.wake()
+    }
+    const { coming } = room
+    if (!coming || p.of !== coming.n) return // photos were turned off, or this one was given up
+    const ok = coming.add(p.part, p.data)
+    if (ok && !coming.full && coming.next % 2) return
+    if (ok) this.say({ got: coming.next, of: coming.n }).catch(() => {})
+    if (ok && !coming.full) return
+    const data = ok ? await coming.done() : null
+    if (room.coming !== coming) return
+    room.coming = null
+    this.#on.picture(coming.n, data)
+  }
+
   #over(why: EndReason, until?: number) {
-    if (this.#room) this.#room.live = false
+    if (this.#room) {
+      this.#room.live = false
+      this.#dropPhotos(this.#room)
+    }
     clearTimeout(this.#ackTimer)
     this.#ackTimer = undefined
     this.#on.ended(why, until)
@@ -329,7 +440,7 @@ export class Client {
 }
 
 /** Another person's browser wrote this, so nothing about its shape is taken for granted. */
-function parse(text: string): Payload | null {
+function parse(text: string): Payload | Piece | null {
   const p = JSON.parse(text) as Record<string, unknown>
   if (typeof p?.text === 'string') {
     const re = ref(p.re)
@@ -340,6 +451,15 @@ function parse(text: string): Payload | null {
   if (whole(p?.pick) && whole(p?.round)) return { pick: p.pick, round: p.round }
   if (whole(p?.swap)) return { swap: p.swap }
   if (typeof p?.chill === 'boolean') return { chill: p.chill }
+  if (typeof p?.photos === 'boolean') return { photos: p.photos }
+  if (whole(p?.part) && whole(p?.of) && typeof p?.data === 'string') return { part: p.part, of: p.of, data: p.data }
+  if (whole(p?.got) && whole(p?.of)) return { got: p.got, of: p.of }
+  if (p?.photo) {
+    const { size, hash, w, h } = p.photo as Record<string, unknown>
+    const re = ref(p.re)
+    const side = (n: unknown): n is number => whole(n) && n > 0 && n < 5000
+    if (whole(size) && size > 0 && size <= MAX_BYTES && typeof hash === 'string' && side(w) && side(h)) return { photo: { size, hash, w, h }, ...(re && { re }) }
+  }
   return null
 }
 

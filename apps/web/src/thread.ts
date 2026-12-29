@@ -2,6 +2,7 @@
 // Every gesture has a button that does the same, so nothing needs a swipe or a mouse.
 import { onlyEmoji } from './emoji.ts'
 import { icon } from './icons.ts'
+import { jpegUrl } from './photos.ts'
 
 /** Both sides must agree on this list, because only a position in it is sent. */
 export const REACTIONS = ['❤️', '😂', '😮', '😢', '👍', '🔥'] as const
@@ -17,11 +18,55 @@ export type Line = {
   more: HTMLButtonElement
   chip: HTMLButtonElement
   text: string
+  picture?: Picture
   mine: boolean
   /** The message's number, or 0 until it is encrypted. */
   n: number
   at: number
   picks: { mine: number; yours: number }
+}
+
+/** A photo in a message. Theirs stays blurred until it is tapped, because nobody has checked it. */
+export class Picture {
+  readonly el = Object.assign(document.createElement('button'), { type: 'button', className: 'picture' })
+  #img: HTMLImageElement | null = null
+  #view: (src: string) => void
+
+  constructor(w: number, h: number, view: (src: string) => void) {
+    this.#view = view
+    const shape = Math.min(2, Math.max(0.6, w / h))
+    this.el.style.aspectRatio = String(shape)
+    this.el.style.width = `${Math.round(Math.min(260, 300 * shape))}px`
+    this.#say('Arriving')
+    this.el.onclick = (e) => {
+      if (!this.#img) return
+      e.stopPropagation() // the bubble would open its tray
+      if (!this.el.classList.contains('hidden')) return this.#view(this.#img.src)
+      this.el.classList.remove('hidden')
+      this.#say('')
+    }
+  }
+
+  show(data: Uint8Array, hide: boolean): void {
+    this.#img = Object.assign(new Image(), { alt: '', draggable: false, src: jpegUrl(data) })
+    this.#img.onerror = () => this.lost()
+    this.el.prepend(this.#img)
+    this.el.classList.toggle('hidden', hide)
+    this.#say(hide ? 'Tap to see the photo' : '')
+  }
+
+  lost(): void {
+    this.#img?.remove()
+    this.#img = null
+    this.el.classList.remove('hidden')
+    this.#say('This photo did not arrive')
+  }
+
+  #say(words: string) {
+    this.el.querySelector('span')?.remove()
+    if (words) this.el.append(Object.assign(document.createElement('span'), { textContent: words }))
+    this.el.setAttribute('aria-label', words || 'Open the photo')
+  }
 }
 
 export class Thread {
@@ -102,15 +147,16 @@ export class Thread {
     return n > 0 ? this.#lines.findLast((l) => l.n === n && l.mine === mine) : undefined
   }
 
-  message(text: string, mine: boolean, n: number, re?: Line): Line {
+  message(text: string, mine: boolean, n: number, re?: Line, picture?: Picture): Line {
     const el = document.createElement('div')
     el.className = `msg ${mine ? 'mine' : 'yours'}`
     const bubble = document.createElement('div')
     bubble.className = 'bubble'
     if (re) bubble.append(this.#quote(re))
     // Never as HTML: a stranger wrote it.
-    bubble.append(Object.assign(document.createElement('span'), { className: 'words', textContent: text }))
-    if (!re && onlyEmoji(text)) el.classList.add('big-emoji')
+    bubble.append(picture?.el ?? Object.assign(document.createElement('span'), { className: 'words', textContent: text }))
+    if (picture) el.classList.add('pic')
+    else if (!re && onlyEmoji(text)) el.classList.add('big-emoji')
 
     const more = Object.assign(document.createElement('button'), { type: 'button', className: 'more', tabIndex: -1 })
     more.setAttribute('aria-label', 'React, reply or copy')
@@ -126,7 +172,7 @@ export class Thread {
     pull.append(icon('reply'))
     el.append(pull, bubble, more, chip, when)
 
-    const line: Line = { el, bubble, more, chip, text, mine, n, at: now.getTime(), picks: { mine: -1, yours: -1 } }
+    const line: Line = { el, bubble, more, chip, text, picture, mine, n, at: now.getTime(), picks: { mine: -1, yours: -1 } }
     more.onclick = (e) => (this.#tray?.line === line ? this.closeTray() : this.#openTray(line, e.detail === 0))
     chip.onclick = () => this.#pick(line, line.picks.mine < 0 ? line.picks.yours : line.picks.mine)
     bubble.onclick = (e) => {
@@ -229,10 +275,12 @@ export class Thread {
       acts.append(b)
     }
     if (this.#open) act('reply', 'Reply', () => (this.closeTray(), this.#on.reply(line)))
-    act('copy', 'Copy', () => {
-      navigator.clipboard?.writeText(line.text).catch(() => {})
-      this.closeTray()
-    })
+    if (!line.picture)
+      act('copy', 'Copy', () => {
+        navigator.clipboard?.writeText(line.text).catch(() => {})
+        this.closeTray()
+      })
+    if (!acts.childElementCount && !el.childElementCount) return // a photo in a chat that is over
     el.append(acts)
     line.el.append(el)
     line.el.classList.add('open')

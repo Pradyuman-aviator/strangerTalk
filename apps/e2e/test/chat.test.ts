@@ -117,7 +117,7 @@ test('two strangers talk, and nothing readable passes through', async () => {
   await b.until('ended', (why) => why === 'left')
 })
 
-// Kept under what the server lets one person send: 20 at once, then 6 a second, fresh after each reconnect.
+// Kept under what the server lets one person send: 40 at once, then 6 a second, fresh after each reconnect.
 test('80 messages arrive once and in order while both lines keep dropping', async () => {
   const [a, b] = await pair('cat', 'dan', 'music')
   const words = Array.from({ length: 80 }, (_, i) => `message ${i}`)
@@ -182,6 +182,95 @@ test('reactions cannot push a nasty message out of a report', async () => {
   b.client.report('abuse')
   assert.deepEqual(await b.until('reported'), [true, 1])
   assert.match(readFileSync(join(data, 'reports.jsonl'), 'utf8'), /the nasty one/)
+})
+
+/** As big as photos get. Only the first bytes have to make sense to count as a JPEG. */
+function snap(size = 72 << 10) {
+  const data = new Uint8Array(size)
+  for (let i = 0; i < size; i += 65_536) crypto.getRandomValues(data.subarray(i, i + 65_536))
+  data.set([0xff, 0xd8, 0xff, 0xc0, 0, 11, 8, 1, 0, 1, 0, 1, 1, 0x11, 0, 0xff, 0xda, 0, 2])
+  return { data, w: 256, h: 256 }
+}
+const arrived = (p: Person) => p.seen.flatMap((e) => (e[0] === 'picture' ? [e[2]] : []))
+
+test('a photo arrives whole, and words do not wait for it', async () => {
+  const [a, b] = await pair('ana', 'ben', 'life')
+  for (const p of [a, b]) p.client.allowPhotos(true)
+  const photo = snap()
+  let n = 0
+  let wordsAt = 0
+  const from = performance.now()
+  const sending = a.client.photo(photo, undefined, (k) => {
+    n = k
+    void a.client.say({ text: 'look at this' })
+  })
+  void b.until('payload', (p) => 'text' in p).then(() => (wordsAt = performance.now()))
+  await sending
+  const doneAt = performance.now()
+  assert.deepEqual(b.seen.find((e) => e[0] === 'picture'), ['picture', n, photo.data])
+  assert.ok(wordsAt && wordsAt < doneAt, 'the words overtook the photo')
+  assert.ok(doneAt - from < 1000, `it took ${Math.round(doneAt - from)} ms`)
+  await assert.rejects(a.client.photo(snap((72 << 10) + 1), undefined, () => {}), /too big/)
+  a.client.leave()
+})
+
+test('a photo survives both lines dropping in the middle of it', async () => {
+  const [a, b] = await pair('cam', 'deb', 'college')
+  for (const p of [a, b]) p.client.allowPhotos(true)
+  const photo = snap()
+  const sending = a.client.photo(photo, undefined, () => {
+    setTimeout(() => b.client.drop(), 15)
+    setTimeout(() => a.client.drop(), 30)
+  })
+  await sending
+  await b.until('picture')
+  assert.deepEqual(arrived(b), [photo.data])
+  for (const p of [a, b]) assert.ok(!p.seen.some(([k]) => k === 'ended'), 'the chat went on')
+  a.client.leave()
+})
+
+test('nobody gets a photo they did not agree to', async () => {
+  const [a, b] = await pair('eli', 'flo', 'college')
+  await assert.rejects(a.client.photo(snap(), undefined, () => {}), /not now/, 'our own page does not send it')
+  a.client.allowPhotos(true) // a page that somebody changed does
+  const sending = a.client.photo(snap(), undefined, () => {})
+  const failed = assert.rejects(sending)
+  await a.client.say({ text: 'still here' })
+  await b.until('payload', (p) => 'text' in p)
+  await new Promise((r) => setTimeout(r, 300))
+  assert.deepEqual(b.seen.filter(([k, p]) => k === 'picture' || (k === 'payload' && 'photo' in (p as object))), [])
+  a.client.allowPhotos(false)
+  await failed
+  a.client.leave()
+})
+
+test('a no in the middle stops the photo on both sides', async () => {
+  const [a, b] = await pair('gil', 'hen', 'college')
+  for (const p of [a, b]) p.client.allowPhotos(true)
+  const sending = a.client.photo(snap(), undefined, () => {})
+  const failed = assert.rejects(sending, /stopped/)
+  await b.until('payload', (p) => 'photo' in p)
+  b.client.allowPhotos(false)
+  a.client.allowPhotos(false)
+  const from = performance.now()
+  await failed
+  assert.ok(performance.now() - from < 1000, 'and at once')
+  await b.until('picture')
+  assert.deepEqual(arrived(b), [null])
+  a.client.leave()
+})
+
+test('a report proves which photo was sent, without the photo', async () => {
+  const [a, b] = await pair('ike', 'joy', 'college')
+  for (const p of [a, b]) p.client.allowPhotos(true)
+  await a.client.photo(snap(9000), undefined, () => {})
+  await b.until('picture')
+  const about = (await b.until('payload', (p) => 'photo' in p))[0] as { photo: { hash: string } }
+  b.client.report('sexual')
+  assert.deepEqual(await b.until('reported'), [true, 1])
+  const saved = readFileSync(join(data, 'reports.jsonl'), 'utf8').trim().split('\n').at(-1)!
+  assert.equal(JSON.parse(JSON.parse(saved).messages[0].text).photo.hash, about.photo.hash)
+  assert.ok(saved.length < 1000)
 })
 
 test('someone who says they are under 18 is out, and cannot search again', async () => {

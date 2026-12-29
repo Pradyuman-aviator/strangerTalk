@@ -1,4 +1,4 @@
-// Chill mode: bad words without stars, for as long as both people want it.
+// Things that need a yes from both people, such as chill mode and photos.
 //
 // Each side only ever says whether it wants this. It is on while both do, so the two
 // browsers agree once every message has arrived, whatever was pressed and in what order.
@@ -6,7 +6,7 @@
 /** What has just happened, for the screen to show. Null means nothing worth saying. */
 export type Change = 'asked' | 'offered' | 'on' | 'refused' | 'off' | null
 
-export class ChillMode {
+export class Agreement {
   mine = false
   theirs = false
   #declined = false // after a no, their asking again makes no noise; the button still works
@@ -34,7 +34,12 @@ export class ChillMode {
     const same = this.theirs === yes
     this.theirs = yes
     if (this.on) return was ? null : 'on'
-    if (was) return 'off'
+    if (was) {
+      // Their no ends our yes too: starting again takes a new one from both.
+      this.mine = false
+      this.#send(false)
+      return 'off'
+    }
     if (yes) return same || this.#declined ? null : 'offered'
     return this.mine ? 'refused' : null
   }

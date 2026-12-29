@@ -12,7 +12,7 @@ export type ReportItem = { n: number; ts: number; text: string; key: string; com
 export type ToServer =
   | { type: 'hello'; device: string }
   | { type: 'find'; topic: string; lang: string; pub: string }
-  | { type: 'anyone' | 'cancel' | 'typing' | 'leave' | 'block' }
+  | { type: 'anyone' | 'cancel' | 'typing' | 'photo' | 'leave' | 'block' }
   | { type: 'resume'; room: string; token: string; have: number }
   | { type: 'msg'; n: number; ct: string; commit: string }
   | { type: 'flag'; kind: 'minor' | 'peer-minor' | 'cuss' }
@@ -26,6 +26,7 @@ export type FromServer =
   | { type: 'msg'; n: number; ct: string; commit: string; ts: number; stamp: string }
   | { type: 'ack'; n: number }
   | { type: 'typing' }
+  | { type: 'photo'; why?: 'busy' | 'wait' }
   | { type: 'peer'; state: 'away' | 'back' }
   | { type: 'resumed'; got: number; state: 'here' | 'away' }
   | { type: 'ended'; why: EndReason; until?: number }
