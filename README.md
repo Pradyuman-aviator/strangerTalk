@@ -1,6 +1,6 @@
 # Doodle Stranger
 
-Random text chat with strangers. Pick a topic, get matched, talk. No signup, no photos, and messages are end-to-end encrypted, so the server passes them on without being able to read them.
+Random text chat with strangers. Pick a topic, get matched, talk. No signup, photos only when both people say yes, and everything is end-to-end encrypted, so the server passes it on without being able to read it.
 
 It is for people who are 18 or over.
 
@@ -52,9 +52,15 @@ Each message has a number. The sender keeps it until the server confirms it, and
 
 Each chat makes new ECDH P-256 keys in both browsers. HKDF turns the shared secret into one AES-256-GCM key for each direction. Message lengths are padded to hide how much was typed. Keys live in the page's memory and are gone when it closes.
 
+### Photos
+
+Photos are off until both people turn them on, and either one can turn them off, which cancels both yeses. The browser draws the picture again at 72 KB or less, which also removes the place, date and phone model stored inside it. It then travels as about 17 encrypted messages, so a dropped line carries on where it stopped and words can slip in between. The sender stays at most 4 pieces ahead of the receiver, so the server never holds a whole photo.
+
+The receiver checks that the pieces match the hash announced first, and reads the picture's size before opening it, because a tiny file can claim to be 65,000 pixels wide. Photos arrive blurred until they are tapped.
+
 ### Reports without reading chats
 
-The server cannot read messages, so how can it trust a report? Every message carries a commitment (an HMAC of its text under a one-time key), and the server stamps that commitment as it passes. A report reveals the text and the key, which lets the server check that the message is real and unchanged. This is called message franking.
+The server cannot read messages, so how can it trust a report? Every message carries a commitment (an HMAC of its text under a one-time key), and the server stamps that commitment as it passes. A report reveals the text and the key, which lets the server check that the message is real and unchanged. This is called message franking. For a photo, the report proves its hash and does not contain the picture.
 
 ### Bad words and age
 
@@ -72,6 +78,7 @@ Smaller signs, such as school tomorrow, homework or a parent taking the phone, a
 | Opening connections until nobody else fits | Limits for each network, and a line that says nothing for 10 seconds is dropped. When the server is full, a newcomer takes the place of an idle line from the greediest network |
 | One phone using thousands of IPv6 addresses | A whole /56 block counts as one network |
 | Floods of messages, searches, pings or half-sent messages | Each has its own limit. Honest bursts are slowed down, not dropped |
+| Using up the monthly data with photos | Five at once, then one every 15 seconds. When the network or the site is down to half its data, photos stop and words go on |
 | Fake reports to get someone banned | The evidence must be real, and more devices on one network count half |
 | Other websites using the chat, or framing this one | The server checks where a connection comes from, and the page refuses to be framed |
 
@@ -85,6 +92,7 @@ On a laptop (i5-13450HX), with the fake people running in the same program and n
 
 - **The four-picture safety code is short.** It catches a mix-up, but a dishonest server with enough computing power could fake it. You are also trusting the page the server sends you.
 - **The checks run in the browser.** Someone who edits the page can skip the word filter on their side. The other side still checks what arrives.
+- **Nobody checks what is in a photo.** The server cannot see it, and there is no nudity check in the browser. The rules forbid nude pictures, but only the two people can tell, and a saved photo cannot be taken back.
 - **Age checks are not proof.** People can lie about their birthday, and the school-talk score is a guess that can miss a teenager or question an adult.
 - **Clearing the browser's storage clears a ban.** That is the price of having no accounts.
 - **A large botnet can still take it down.** The limits stop one person or a few networks. Thousands of real addresses together can use up a small free server, or its monthly data.
