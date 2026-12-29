@@ -13,10 +13,14 @@ const (
 	maxCipher      = 8 << 10          // one encrypted message
 	maxFrame       = 64 << 10         // the biggest frame we read (a full report)
 	replayWindow   = 200              // encrypted messages kept per side, only to survive a dropped connection
-	replayBytes    = 64 << 10         // and never more than this much of them
+	replayBytes    = 96 << 10         // and never more than this much of them
 	reconnectGrace = 30 * time.Second // how long a seat is held for someone who drops
 	reportWindow   = 30 * time.Minute // how long after a chat it can still be reported
 	maxReportItems = 20
+	photoBurst     = 5         // photos one person may send at once in a chat
+	photoRate      = 1.0 / 15  // and how many a second after that
+	bulkBurst      = 512 << 10 // bytes one line may send at once: a few photos
+	bulkRate       = 10 << 10  // and a second after that
 
 	// A small free server has 512 MB. These keep one flood from using all of it.
 	maxConns    = 2500      // people connected at once

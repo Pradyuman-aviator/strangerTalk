@@ -80,6 +80,7 @@ type seat struct {
 	told   bool   // they have reported the other person
 	proven int    // how many messages in that report were real
 	timer  *time.Timer
+	photos *ratelimit.Bucket
 }
 
 // Options configures a Hub. Zero values give production defaults.
@@ -323,7 +324,7 @@ func (h *Hub) seek(c *Conn, t *match.Ticket[*Conn]) {
 	r := &Room{id: randomID(), topic: match.SharedTopic(t, p)}
 	q := mathrand.IntN(1000) // the browser turns this into one of its opening questions
 	for i, tk := range []*match.Ticket[*Conn]{p, t} {
-		r.sides[i] = &seat{device: tk.Device, pub: tk.Pub, token: randomID(), conn: tk.Owner}
+		r.sides[i] = &seat{device: tk.Device, pub: tk.Pub, token: randomID(), conn: tk.Owner, photos: ratelimit.New(photoBurst, photoRate, h.now())}
 		tk.Owner.room, tk.Owner.side = r, i
 	}
 	h.rooms[r.id] = r
@@ -359,6 +360,14 @@ func (h *Hub) inRoom(c *Conn, m *In) {
 		me.keep(out)
 		r.tell(1-c.side, out)
 		c.push(Out{Type: "ack", N: m.N})
+	case "photo": // a browser asks before it sends one, because photos use far more data than words
+		why := ""
+		if !h.door.Spare(c.net) {
+			why = "busy"
+		} else if !me.photos.Allow(1, h.now()) {
+			why = "wait"
+		}
+		c.push(Out{Type: "photo", Why: why})
 	case "typing":
 		r.tell(1-c.side, Out{Type: "typing"})
 	case "leave":

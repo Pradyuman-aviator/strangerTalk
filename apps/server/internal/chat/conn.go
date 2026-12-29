@@ -93,7 +93,8 @@ func (c *Conn) read(h *Hub) {
 		return beat()
 	})
 
-	messages := ratelimit.New(20, 6, time.Now())
+	messages := ratelimit.New(40, 6, time.Now()) // a photo is 18 messages, sent at once
+	bulk := ratelimit.New(bulkBurst, bulkRate, time.Now())
 	searches := ratelimit.New(15, 0.5, time.Now()) // real people do not skip faster than this for long
 	for {
 		_, frame, err := c.ws.NextReader()
@@ -115,7 +116,7 @@ func (c *Conn) read(h *Hub) {
 			c.ws.SetReadLimit(maxFrame)
 		}
 
-		wait := messages.Take(costOf(&m, len(data)), time.Now())
+		wait := max(messages.Take(costOf(&m), time.Now()), bulk.Take(float64(len(data)), time.Now()))
 		if m.Type == "find" {
 			wait = max(wait, searches.Take(1, time.Now()))
 		}
@@ -134,13 +135,12 @@ func (c *Conn) read(h *Hub) {
 
 var errFlood = errors.New("too many pings")
 
-// costOf makes big messages and heavy requests use up more of the limit.
-func costOf(m *In, size int) float64 {
-	cost := 1 + float64(size)/2048
+// costOf makes heavy requests use up more of the limit. Size has a limit of its own.
+func costOf(m *In) float64 {
 	if m.Type == "find" || m.Type == "report" || m.Type == "resume" {
-		cost += 3
+		return 4
 	}
-	return cost
+	return 1
 }
 
 // pause waits, and says whether the line is still up afterwards.

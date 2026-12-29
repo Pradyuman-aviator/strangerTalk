@@ -23,7 +23,7 @@ func TestTooMuchMissedEndsTheChat(t *testing.T) {
 	b.ws.Close()
 	a.want("peer")
 	big := strings.Repeat("x", 6<<10)
-	for n := uint64(1); n <= 14; n++ { // more than is kept for replay
+	for n := uint64(1); n <= 20; n++ { // more than is kept for replay
 		a.say(In{Type: "msg", N: n, CT: big})
 		a.want("ack")
 	}

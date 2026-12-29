@@ -45,6 +45,13 @@ func (d *Door) Spend(network string, bytes int) {
 // Slow says that a network has used up its data and must wait.
 func (d *Door) Slow(network string) bool { return d.networks.Left(network, time.Now()) <= 0 }
 
+// Spare says whether there is plenty of data left. Photos are the first thing to
+// stop when there is not, long before words are slowed down.
+func (d *Door) Spare(network string) bool {
+	now := time.Now()
+	return min(d.networks.Left(network, now), d.site.Left(everyone, now)) >= 0.5
+}
+
 // MaySend decides about one file. When data runs low, extras such as fonts stop
 // first: the page works without them, and they are most of its weight.
 func (d *Door) MaySend(network string, bytes int, extra bool) bool {

@@ -33,6 +33,16 @@ func (b *Bucket) Take(cost float64, now time.Time) time.Duration {
 	return time.Duration(-b.tokens / b.rate * float64(time.Second))
 }
 
+// Allow spends cost only if all of it is there.
+func (b *Bucket) Allow(cost float64, now time.Time) bool {
+	b.fill(now)
+	if b.tokens < cost {
+		return false
+	}
+	b.tokens -= cost
+	return true
+}
+
 // Book holds one bucket for each name, such as a network. Safe for use by many goroutines.
 type Book struct {
 	mu          sync.Mutex

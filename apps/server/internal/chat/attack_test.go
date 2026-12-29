@@ -258,3 +258,52 @@ func TestHeadersOnEveryAnswer(t *testing.T) {
 		}
 	}
 }
+
+func TestPhotosStopBeforeWordsDo(t *testing.T) {
+	s := start(t, time.Minute)
+	a, b := s.pair()
+	for i := range photoBurst {
+		a.say(In{Type: "photo"})
+		if got := a.want("photo"); got.Why != "" {
+			t.Fatalf("photo %d: %q", i, got.Why)
+		}
+	}
+	a.say(In{Type: "photo"})
+	if got := a.want("photo"); got.Why != "wait" {
+		t.Fatalf("one photo too many: %q", got.Why)
+	}
+	// Someone who skips to a new chat is not the point here; the site running low on data is.
+	s.hub.door.Spend("somewhere else", 400<<20)
+	b.say(In{Type: "photo"})
+	if got := b.want("photo"); got.Why != "busy" {
+		t.Fatalf("with little data left: %q", got.Why)
+	}
+	b.say(In{Type: "msg", N: 1, CT: "words"})
+	a.want("msg")
+}
+
+func TestSendingDataForEverSlowsDown(t *testing.T) {
+	a, _ := start(t, time.Minute).pair()
+	big := strings.Repeat("x", maxCipher)
+	go func() {
+		for n := uint64(1); n <= 400; n++ {
+			if a.ws.WriteJSON(In{Type: "msg", N: n, CT: big}) != nil {
+				return
+			}
+		}
+	}()
+	got := 0
+	a.ws.SetReadDeadline(time.Now().Add(3 * time.Second))
+	for {
+		var o Out
+		if a.ws.ReadJSON(&o) != nil {
+			break
+		}
+		if o.Type == "ack" {
+			got += maxCipher
+		}
+	}
+	if got < 100<<10 || got > bulkBurst+5*bulkRate {
+		t.Fatalf("%d KB got through in 3 seconds", got>>10)
+	}
+}
