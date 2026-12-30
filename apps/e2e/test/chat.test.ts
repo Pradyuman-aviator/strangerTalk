@@ -171,6 +171,17 @@ test('chill mode travels as a plain yes or no, and nothing else gets through', a
   a.client.leave()
 })
 
+test('a doodle travels like a message, and one that makes no sense goes nowhere', async () => {
+  const [a, b] = await pair('ida', 'jon', 'music')
+  const line = { page: 0, stroke: 1, brush: 0, colour: 2, size: 1, pts: 'AAAAPoOE' }
+  await a.client.say({ draw: [{ ...line, brush: 99 }] })
+  await a.client.say({ draw: [line, { turn: 1 }] })
+  await a.client.say({ text: 'done' })
+  await b.until('payload', (p) => 'text' in p)
+  assert.deepEqual(b.seen.flatMap((e) => (e[0] === 'payload' ? [e[1]] : [])), [{ draw: [line, { turn: 1 }] }, { text: 'done' }])
+  a.client.leave()
+})
+
 test('reactions cannot push a nasty message out of a report', async () => {
   const [a, b] = await pair('ron', 'sue', 'opensource')
   const n = await a.client.say({ text: 'the nasty one' })

@@ -5,12 +5,13 @@
 // after a reconnect, as the same encrypted bytes, and the server drops repeats.
 import { newKeys, openSession, type Sealed, type Session } from '@strangertalk/e2ee'
 import type { EndReason, FromServer, ReportItem, ToServer } from '@strangertalk/protocol'
+import { parseOps, type Op } from './doodle.ts'
 import { hashOf, Incoming, MAX_BYTES, toBase64, type About, type Photo } from './photos.ts'
 
 /** Points at an earlier message: its number, and whether the one who points wrote it. */
 export type Ref = { n: number; mine: boolean }
 /** What travels inside an encrypted message. A reply carries only a Ref, so nobody can put words in a quote. */
-export type Payload = { text: string; re?: Ref } | { react: number; to: Ref } | { pick: number; round: number } | { swap: number } | { chill: boolean } | { photos: boolean } | { photo: About; re?: Ref }
+export type Payload = { text: string; re?: Ref } | { react: number; to: Ref } | { pick: number; round: number } | { swap: number } | { chill: boolean } | { photos: boolean } | { photo: About; re?: Ref } | { draw: Op[] }
 /** The pieces of a photo, and the word that they arrived. The screen never sees these. */
 type Piece = { part: number; of: number; data: string } | { got: number; of: number }
 export type Match = { topic: string; q: number; side: 0 | 1; code: string }
@@ -452,6 +453,8 @@ function parse(text: string): Payload | Piece | null {
   if (whole(p?.swap)) return { swap: p.swap }
   if (typeof p?.chill === 'boolean') return { chill: p.chill }
   if (typeof p?.photos === 'boolean') return { photos: p.photos }
+  const draw = p?.draw ? parseOps(p.draw) : null
+  if (draw) return { draw }
   if (whole(p?.part) && whole(p?.of) && typeof p?.data === 'string') return { part: p.part, of: p.of, data: p.data }
   if (whole(p?.got) && whole(p?.of)) return { got: p.got, of: p.of }
   if (p?.photo) {
