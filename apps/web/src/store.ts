@@ -10,6 +10,7 @@ type Saved = {
   theme: 'dark' | 'light'
   emoji: string[]
   tips: boolean
+  quiet: boolean
 }
 
 const memory = new Map<string, string>() // private windows can refuse storage

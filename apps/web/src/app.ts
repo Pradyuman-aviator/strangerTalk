@@ -4,6 +4,7 @@ import { away, draw, face, phone, plane, snapped, writing, type Doodle } from '@
 import { langs, reasons, topics, type EndReason } from '@strangertalk/protocol'
 import { Client, type Match } from './client.ts'
 import { Agreement, type Change } from './agree.ts'
+import { Board } from './board.ts'
 import { emojiPanel } from './emoji.ts'
 import { Guard, isAdult } from './guard.ts'
 import { icon, isIcon, loop, svg } from './icons.ts'
@@ -66,6 +67,8 @@ const client = new Client(`${location.protocol === 'https:' ? 'wss' : 'ws'}://${
       const picture = new Picture(p.photo.w, p.photo.h, view)
       thread.message('Photo', false, n, p.re && thread.find(p.re.n, !p.re.mine), picture)
       if (document.hidden) document.title = 'New photo | Doodle Stranger'
+    } else if ('draw' in p) {
+      if (board.hear(p.draw)) setDrawing()
     } else if (p.swap > (question?.round ?? 0)) ask(p.swap)
   },
   picture(n, data) {
@@ -94,6 +97,21 @@ const client = new Client(`${location.protocol === 'https:' ? 'wss' : 'ws'}://${
   reported(ok, proven) {
     if (screen !== 'chat') return
     tell(!ok ? 'Your report could not be saved. Please try again in a minute.' : proven ? 'Report sent. Thank you for looking out for the next person.' : 'Report sent. They had not written anything we could check.')
+  },
+})
+
+const board = new Board({
+  say: (ops) => void client.say({ draw: ops }).catch(() => {}),
+  card: (el) => thread.add(el),
+  view,
+  hint,
+  opened(on) {
+    $('chat').classList.toggle('drawing', on)
+    $('doodle').setAttribute('aria-pressed', String(on))
+    if (on) {
+      showPanel(false)
+      if (matchMedia('(pointer: coarse)').matches) box.blur() // the page needs the keyboard's place
+    }
   },
 })
 
@@ -180,6 +198,7 @@ async function search() {
 let peerAway = false
 let lineUp = true
 let typing = false
+let drawing: ReturnType<typeof setTimeout> | undefined
 let typingOff: ReturnType<typeof setTimeout> | undefined
 let them: Someone = { name: 'Stranger', animal: 'cat' }
 let replying: Line | null = null
@@ -204,6 +223,7 @@ function startChat(m: Match) {
   const me = someone(m.code, m.side)
   them = someone(m.code, m.side ? 0 : 1)
   thread.start(them.name)
+  board.start(m.side, them.name)
   replyTo(null)
   showPanel(false)
   $('name').textContent = them.name
@@ -217,7 +237,7 @@ function startChat(m: Match) {
   sized()
   show('chat')
   faces.forEach((f) => f.stop()) // the chat screen may already have been open
-  faces = [draw($<HTMLCanvasElement>('face'), face(them.animal))]
+  faces = [draw($<HTMLCanvasElement>('face'), face(them.animal)), draw($<HTMLCanvasElement>('tip-face'), face(them.animal))]
   showStatus()
 
   const met = document.createElement('div')
@@ -255,7 +275,7 @@ function portrait(who: Someone, says: string): HTMLElement {
 
 function showStatus() {
   const away = !lineUp || peerAway
-  $('status').textContent = !live ? 'gone' : !lineUp ? 'You are offline, reconnecting' : peerAway ? 'lost connection, waiting for them' : typing ? 'writing' : deals.chill.on ? 'chill mode' : 'here now'
+  $('status').textContent = !live ? 'gone' : !lineUp ? 'You are offline, reconnecting' : peerAway ? 'lost connection, waiting for them' : typing ? 'writing' : drawing ? 'drawing' : deals.chill.on ? 'chill mode' : 'here now'
   $('status').dataset.is = !live || away ? 'away' : 'here'
   $('chat').classList.toggle('gone', !live)
 }
@@ -280,6 +300,16 @@ function setTyping(on: boolean) {
   el.append(canvas)
   thread.add(el)
   scribble = { el, pen: draw(canvas, writing()) }
+}
+
+/** They drew something a moment ago. */
+function setDrawing() {
+  clearTimeout(drawing)
+  drawing = setTimeout(() => {
+    drawing = undefined
+    showStatus()
+  }, 1500)
+  showStatus()
 }
 
 function tell(text: string) {
@@ -378,6 +408,7 @@ function endChat(why: EndReason, until?: number) {
   setTyping(false)
   hint('')
   thread.stop()
+  board.stop()
   for (const card of Object.values(offers)) card?.remove()
   closePhoto()
   $<HTMLDialogElement>('photos-ask').close()
@@ -693,6 +724,7 @@ function paintTheme() {
   $('theme').replaceChildren(icon(light ? 'moon' : 'sun'), Object.assign(document.createElement('span'), { textContent: light ? 'Dark' : 'Light' }))
   document.querySelector<HTMLMetaElement>('[name=theme-color]')!.content = light ? '#f7f9fd' : '#131a2e'
   doodle?.recolour()
+  board.recolour()
 }
 $('theme').onclick = () => {
   const next = document.documentElement.dataset.theme === 'light' ? 'dark' : 'light'
@@ -755,7 +787,7 @@ $('emoji').onclick = (e) => {
   if (on && matchMedia('(pointer: coarse)').matches) box.blur() // the panel takes the keyboard's place
 }
 // Tapping these must not take the focus from the box, or a phone would fold its keyboard after every message.
-for (const id of ['send', 'chill', 'photos', 'reply-off']) $(id).onmousedown = (e) => e.preventDefault()
+for (const id of ['send', 'chill', 'photos', 'doodle', 'reply-off']) $(id).onmousedown = (e) => e.preventDefault()
 for (const what of ['chill', 'photos'] as const) {
   $(what).onclick = async () => {
     if (!live) return
@@ -766,6 +798,7 @@ for (const what of ['chill', 'photos'] as const) {
     if ((deal.theirs || (await open(`${what}-ask`))) && live && deal === deals[what]) agreed(what, deal.want(true))
   }
 }
+$('doodle').onclick = () => board.open(!board.isOpen)
 $('photo-pick').onclick = () => $<HTMLInputElement>('photo-file').click()
 $('photo-file').onchange = () => void chosePhoto()
 $('photos-off').onclick = () => {

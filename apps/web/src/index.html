@@ -23,7 +23,7 @@
   </div>
   <canvas id="phone" class="doodle phone" role="img" aria-label="Two tin cans joined by a string, with a note that says hi hanging on it"></canvas>
   <h1>Text a stranger</h1>
-  <p class="lead">You get someone you have never met, one topic, and a blank page. When the chat ends, it is gone.</p>
+  <p class="lead">You get someone you have never met, one topic, and a blank page to doodle on together. When the chat ends, it is gone.</p>
 
   <form id="find">
     <fieldset>
@@ -73,6 +73,24 @@
     </div>
   </header>
   <div class="page">
+    <section id="board" class="board" aria-label="The page you both draw on" hidden>
+      <header>
+        <h2 id="board-title"></h2>
+        <button id="board-sound" type="button"></button>
+        <button id="board-save" type="button" data-icon="save" aria-label="Save as a picture"></button>
+        <button id="board-close" type="button" data-icon="close" aria-label="Close the page"></button>
+      </header>
+      <div class="easel">
+        <canvas id="paper" role="img" aria-label="Your doodle"></canvas>
+        <span id="nib" class="nib" hidden></span>
+        <span id="tip" class="tip" hidden><canvas id="tip-face" class="doodle" aria-hidden="true"></canvas></span>
+        <div id="stamps" class="stamps" role="group" aria-label="Stamps" hidden></div>
+      </div>
+      <div class="kit">
+        <div id="colours" class="colours" role="group" aria-label="Colours"></div>
+        <div id="pens" class="pens" role="group" aria-label="Pens"></div>
+      </div>
+    </section>
     <div id="log" class="log" role="log" aria-label="Messages" tabindex="0"></div>
     <button id="jump" class="jump" type="button" data-icon="down" hidden></button>
   </div>
@@ -85,6 +103,7 @@
       </div>
       <button id="emoji" class="round" type="button" aria-label="Emoji" aria-expanded="false" aria-controls="panel" data-icon="smile"></button>
       <textarea id="text" rows="1" maxlength="1000" placeholder="Write a message" aria-label="Write a message" enterkeyhint="send" autocomplete="off"></textarea>
+      <button id="doodle" class="round" type="button" aria-pressed="false" aria-label="Doodle together" data-icon="draw"><span>Draw</span></button>
       <button id="photos" class="round" type="button" aria-pressed="false" data-icon="camera"><span>Photo</span></button>
       <button id="chill" class="round" type="button" aria-pressed="false" data-icon="chill"><span>Chill</span></button>
       <button id="send" class="round" type="submit" aria-label="Send" data-icon="send"></button>
@@ -193,7 +212,7 @@
   <form method="dialog">
     <h2 id="reporting-title">What happened?</h2>
     <div id="reasons" class="reasons"></div>
-    <p class="quiet">This ends the chat and sends us up to 20 of their last messages, so we can see what they wrote. Your messages are not sent. Photos are not sent either, only proof of which ones they sent.</p>
+    <p class="quiet">This ends the chat and sends us up to 20 of their last messages, so we can see what they wrote. Your messages are not sent. Doodles are not sent, and photos are not either, only proof of which ones they sent.</p>
     <div class="actions">
       <button class="plain" type="button" data-close>Cancel</button>
       <button class="primary" type="submit" value="ok">Send report</button>
