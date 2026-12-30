@@ -58,6 +58,12 @@ Photos are off until both people turn them on, and either one can turn them off,
 
 The receiver checks that the pieces match the hash announced first, and reads the picture's size before opening it, because a tiny file can claim to be 65,000 pixels wide. Photos arrive blurred until they are tapped.
 
+### Doodles
+
+Both people draw on one page at the same time. A stroke travels as numbers and not as a picture: a bunch of points, about four times a second, encrypted like any message. The other side plays each bunch back over the time it took, so it looks like a moving hand. Every stroke has a place in one shared order, so both pages end up the same whichever stroke arrives first, and a test checks that on 1,500 random drawings. Only the person who drew a line can take it back. The number of pages, strokes and points is limited, so nobody can fill up the other person's memory.
+
+The sounds are made in the browser while you draw, so there is nothing to download.
+
 ### Reports without reading chats
 
 The server cannot read messages, so how can it trust a report? Every message carries a commitment (an HMAC of its text under a one-time key), and the server stamps that commitment as it passes. A report reveals the text and the key, which lets the server check that the message is real and unchanged. This is called message franking. For a photo, the report proves its hash and does not contain the picture.
@@ -93,6 +99,7 @@ On a laptop (i5-13450HX), with the fake people running in the same program and n
 - **The four-picture safety code is short.** It catches a mix-up, but a dishonest server with enough computing power could fake it. You are also trusting the page the server sends you.
 - **The checks run in the browser.** Someone who edits the page can skip the word filter on their side. The other side still checks what arrives.
 - **Nobody checks what is in a photo.** The server cannot see it, and there is no nudity check in the browser. The rules forbid nude pictures, but only the two people can tell, and a saved photo cannot be taken back.
+- **Nobody checks what is drawn, and a report does not include it.** Block ends the chat at once.
 - **Age checks are not proof.** People can lie about their birthday, and the school-talk score is a guess that can miss a teenager or question an adult.
 - **Clearing the browser's storage clears a ban.** That is the price of having no accounts.
 - **A large botnet can still take it down.** The limits stop one person or a few networks. Thousands of real addresses together can use up a small free server, or its monthly data.
